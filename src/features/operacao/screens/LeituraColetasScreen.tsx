@@ -1232,7 +1232,7 @@ export default function LeituraColetasScreen() {
   );
 
   const selecionarBase = useCallback(
-    async (item: BaseItem, opts?: { ajudar?: boolean }) => {
+    async (item: BaseItem, opts?: { ajudar?: boolean; acrescentarConfirmado?: boolean }) => {
       const baseAnteriorId = baseSelecionada?.id_base;
       const situacaoAnterior = situacaoSelecionadaRef.current;
       const situacaoAtual = situacaoPorBaseId[item.id_base] || situacaoPorNome[item.base];
@@ -1244,30 +1244,58 @@ export default function LeituraColetasScreen() {
         return;
       }
 
-      if (localEstado?.finalizadaLocal) {
+      const statusFinalizado =
+        situacaoAtual?.status === "coletado" || situacaoAtual?.status === "sem_volume";
+      const precisaAcrescentar =
+        Boolean(localEstado?.finalizadaLocal) ||
+        (Boolean(statusFinalizado) && dataOperacao >= hojeOperacaoLocal());
+
+      if (precisaAcrescentar && !opts?.acrescentarConfirmado) {
         Alert.alert(
-          "Base finalizada neste aparelho",
-          "Esta base já foi finalizada offline. Aguarde a sincronização ou escolha outra base."
+          `${entidadeLabel} já finalizada`,
+          "Deseja acrescentar pacotes?",
+          [
+            { text: "Não", style: "cancel" },
+            {
+              text: "Sim, acrescentar",
+              onPress: () => {
+                void selecionarBase(item, { ...opts, acrescentarConfirmado: true });
+              },
+            },
+          ]
         );
         return;
       }
 
-      setUltimaLeitura(null);
-      setCodigosSessao(new Set());
-      const totaisLocais = localEstado?.totaisLocais;
-      setTotaisColeta(
-        totaisLocais && totaisLocais.total > 0 ? { ...totaisLocais } : TOTAIS_VAZIOS
-      );
+      if (opts?.acrescentarConfirmado) {
+        await useColetaDaySnapshotStore.getState().patchEstadoBase(item.id_base, {
+          ...(localEstado || emptyBaseLocalState()),
+          finalizadaLocal: false,
+          totaisLocais: TOTAIS_VAZIOS,
+          pendentesLeitura: 0,
+        });
+        setManualAcrescentar(true);
+        setUltimaLeitura(null);
+        setCodigosSessao(new Set());
+        setTotaisColeta(TOTAIS_VAZIOS);
+      } else {
+        setManualAcrescentar(false);
+        setUltimaLeitura(null);
+        setCodigosSessao(new Set());
+        const totaisLocais = localEstado?.totaisLocais;
+        setTotaisColeta(
+          totaisLocais && totaisLocais.total > 0 ? { ...totaisLocais } : TOTAIS_VAZIOS
+        );
+      }
+
       setBase(item.base);
       setModalBaseVisible(false);
       if (await isOnline()) {
         void carregarResumoBase(item.id_base);
       }
 
-      if (
-        (situacaoAtual?.status === "coletado" || situacaoAtual?.status === "sem_volume") &&
-        dataOperacao >= hojeOperacaoLocal()
-      ) {
+      // Acréscimo em base já coletada/finalizada: não chama iniciar (API 409).
+      if (opts?.acrescentarConfirmado || (statusFinalizado && dataOperacao >= hojeOperacaoLocal())) {
         if (baseAnteriorId && baseAnteriorId !== item.id_base) {
           void liberarParticipacaoVaziaAtual(situacaoAnterior);
         }
@@ -1373,6 +1401,7 @@ export default function LeituraColetasScreen() {
       configColeta?.permite_leitura,
       currentUser,
       dataOperacao,
+      entidadeLabel,
       isRetroativo,
       liberarParticipacaoVaziaAtual,
       limparSelecaoLocal,
@@ -2029,19 +2058,6 @@ export default function LeituraColetasScreen() {
         Alert.alert(
           `${entidadeLabel} obrigatóri${ownerTipoBase ? "o" : "a"}`,
           `Selecione ${entidadeArticle} ${entidadeLabelLower} para registrar as coletas.`
-        );
-        return;
-      }
-
-      const localEstado =
-        useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId];
-      if (localEstado?.finalizadaLocal) {
-        scanLocked.current = false;
-        playSound("warn");
-        pushFeedback(
-          "info",
-          "Base já finalizada neste aparelho. Escolha outra base.",
-          codigoNorm
         );
         return;
       }

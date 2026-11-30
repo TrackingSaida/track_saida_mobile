@@ -114,11 +114,6 @@ export async function enqueueColetaAvulso(params: {
 
   const snap = useColetaDaySnapshotStore.getState().snapshot;
   const prev = snap?.estadoPorBaseId[params.baseId] || emptyBaseLocalState();
-  if (prev.finalizadaLocal) {
-    throw new Error(
-      "Esta base já foi finalizada offline. Aguarde a sincronização ou escolha outra base."
-    );
-  }
 
   if (params.fotoObrigatoria && params.photoUris.length === 0) {
     throw new Error("É necessário enviar foto ao lançar avulso.");
