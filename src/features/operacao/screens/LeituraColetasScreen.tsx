@@ -1097,12 +1097,28 @@ export default function LeituraColetasScreen() {
     async (baseId: number) => {
       setResumoLoading(true);
       try {
+        const local =
+          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
+            ?.totaisLocais;
+        // Offline / resumo remoto: não apagar contador otimista (outbox ainda pendente).
+        if (!(await isOnline())) {
+          if (local && (Number(local.total) || 0) > 0) {
+            aplicarTotais(local);
+          }
+          return;
+        }
         const resumo = await consultarResumoBaseColeta(baseId, dataOperacao);
+        const shopee = Math.max(Number(resumo.shopee) || 0, Number(local?.shopee) || 0);
+        const mercado_livre = Math.max(
+          Number(resumo.mercado_livre) || 0,
+          Number(local?.mercado_livre) || 0
+        );
+        const avulso = Math.max(Number(resumo.avulso) || 0, Number(local?.avulso) || 0);
         aplicarTotais({
-          total: resumo.total,
-          shopee: resumo.shopee,
-          mercado_livre: resumo.mercado_livre,
-          avulso: resumo.avulso,
+          shopee,
+          mercado_livre,
+          avulso,
+          total: shopee + mercado_livre + avulso,
         });
       } catch {
         // Mantém totais atuais; situação completa ainda pode preencher badge
