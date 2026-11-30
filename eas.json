@@ -19,6 +19,15 @@
         ]
       }
     },
+    "production-apk": {
+      "autoIncrement": true,
+      "android": {
+        "buildType": "apk",
+        "buildArtifactPaths": [
+          "android/app/build/outputs/mapping/release/mapping.txt"
+        ]
+      }
+    },
     "homol": {
       "distribution": "internal",
       "env": {

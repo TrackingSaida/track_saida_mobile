@@ -64,7 +64,9 @@ export default function PendingSyncBanner() {
   const coletaPending = actions.filter(
     (a) =>
       (a.state === "pending" || a.state === "failed" || a.state === "syncing") &&
-      (a.kind === "coleta_leitura" || a.kind === "coleta_finalizar")
+      (a.kind === "coleta_leitura" ||
+        a.kind === "coleta_avulso" ||
+        a.kind === "coleta_finalizar")
   ).length;
   const entregaPending = pendingCount - coletaPending;
   const pendingLabel = (() => {
@@ -100,7 +102,10 @@ export default function PendingSyncBanner() {
   const confirmDiscardFailed = () => {
     const count = failed.length;
     const hasColetaFailed = failed.some(
-      (a) => a.kind === "coleta_leitura" || a.kind === "coleta_finalizar"
+      (a) =>
+        a.kind === "coleta_leitura" ||
+        a.kind === "coleta_avulso" ||
+        a.kind === "coleta_finalizar"
     );
     Alert.alert(
       "Descartar envio com erro?",

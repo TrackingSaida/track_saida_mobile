@@ -64,12 +64,17 @@ type Props = {
   contextoCampos?: string;
   /** Cadastro excepcional na saída (exige motivo). */
   modoExcepcional?: boolean;
+  /**
+   * PRD-020.1: não sobe foto agora; devolve URIs locais para a outbox (coleta offline).
+   */
+  deferPhotoUpload?: boolean;
   onClose: () => void;
   onConfirm: (payload: {
     identificacao: string | null;
     quantidade: number;
     fotoObjectKeys: string[];
     photoIds: string[];
+    localPhotoUris?: string[];
     campos?: Record<string, string>;
     motivo_excepcional?: string;
   }) => void | Promise<void>;
@@ -120,6 +125,7 @@ export default function AvulsoLancamentoModal({
   permitirFotos = true,
   contextoCampos = "SAIDA_AVULSO",
   modoExcepcional = false,
+  deferPhotoUpload = false,
   onClose,
   onConfirm,
 }: Props) {
@@ -406,45 +412,59 @@ export default function AvulsoLancamentoModal({
 
     submitLockRef.current = true;
     setEnviando(true);
-    setStatusEnvio(fotos.length > 0 ? "Enviando foto..." : "Lançando avulso...");
+    setStatusEnvio(
+      deferPhotoUpload
+        ? "Salvando avulso..."
+        : fotos.length > 0
+          ? "Enviando foto..."
+          : "Lançando avulso..."
+    );
 
     try {
       const fotoObjectKeys: string[] = [];
       const photoIds: string[] = [];
+      const localPhotoUris: string[] = [];
 
-      for (let i = 0; permitirFotos && i < fotos.length; i++) {
-        const local = fotos[i];
-        const cached = uploadedByLocalIdRef.current[local.id];
-        if (cached?.objectKey) {
-          fotoObjectKeys.push(cached.objectKey);
-          photoIds.push(cached.photoId);
-          continue;
+      if (deferPhotoUpload) {
+        for (const local of permitirFotos ? fotos : []) {
+          localPhotoUris.push(local.uri);
+          photoIds.push(`avulso-${local.id}`);
         }
+      } else {
+        for (let i = 0; permitirFotos && i < fotos.length; i++) {
+          const local = fotos[i];
+          const cached = uploadedByLocalIdRef.current[local.id];
+          if (cached?.objectKey) {
+            fotoObjectKeys.push(cached.objectKey);
+            photoIds.push(cached.photoId);
+            continue;
+          }
 
-        setStatusEnvio(
-          fotos.length > 1 ? `Enviando foto ${i + 1} de ${fotos.length}...` : "Enviando foto..."
-        );
-        const photoId = `avulso-${local.id}`;
-        const key = await uploadAvulsoFotoPending({
-          uri: local.uri,
-          mimeType: "image/jpeg",
-          filename: `avulso_${i + 1}.jpg`,
-          photoId,
-        });
-        uploadedByLocalIdRef.current[local.id] = { objectKey: key, photoId };
-        fotoObjectKeys.push(key);
-        photoIds.push(photoId);
-        await saveAvulsoPhotoDraft({
-          source,
-          identificacao,
-          quantidade,
-          photos: fotos.map((f) => ({
-            id: f.id,
-            uri: f.uri,
-            objectKey: uploadedByLocalIdRef.current[f.id]?.objectKey,
-            photoId: uploadedByLocalIdRef.current[f.id]?.photoId,
-          })),
-        });
+          setStatusEnvio(
+            fotos.length > 1 ? `Enviando foto ${i + 1} de ${fotos.length}...` : "Enviando foto..."
+          );
+          const photoId = `avulso-${local.id}`;
+          const key = await uploadAvulsoFotoPending({
+            uri: local.uri,
+            mimeType: "image/jpeg",
+            filename: `avulso_${i + 1}.jpg`,
+            photoId,
+          });
+          uploadedByLocalIdRef.current[local.id] = { objectKey: key, photoId };
+          fotoObjectKeys.push(key);
+          photoIds.push(photoId);
+          await saveAvulsoPhotoDraft({
+            source,
+            identificacao,
+            quantidade,
+            photos: fotos.map((f) => ({
+              id: f.id,
+              uri: f.uri,
+              objectKey: uploadedByLocalIdRef.current[f.id]?.objectKey,
+              photoId: uploadedByLocalIdRef.current[f.id]?.photoId,
+            })),
+          });
+        }
       }
 
       const camposPayload: Record<string, string> = {};
@@ -453,12 +473,13 @@ export default function AvulsoLancamentoModal({
         if (t) camposPayload[k] = t;
       }
 
-      setStatusEnvio("Concluindo lançamento...");
+      setStatusEnvio(deferPhotoUpload ? "Salvando no aparelho..." : "Concluindo lançamento...");
       await onConfirm({
         identificacao: validacao.identificacao,
         quantidade: validacao.quantidade,
         fotoObjectKeys,
         photoIds,
+        ...(localPhotoUris.length ? { localPhotoUris } : {}),
         ...(Object.keys(camposPayload).length ? { campos: camposPayload } : {}),
         ...(modoExcepcional ? { motivo_excepcional: motivo.trim() } : {}),
       });
@@ -480,6 +501,7 @@ export default function AvulsoLancamentoModal({
   }, [
     identificacao,
     quantidade,
+    deferPhotoUpload,
     exigeFoto,
     fotos,
     onConfirm,
