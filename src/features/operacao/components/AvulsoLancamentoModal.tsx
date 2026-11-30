@@ -38,8 +38,11 @@ import {
   schemaCamposAvulso,
   type AvulsoCampoSchema,
 } from "../saidasApi";
+import { useColetaDaySnapshotStore } from "../../../store/coletaDaySnapshotStore";
 
 const MAX_FOTOS_AVULSO = 3;
+const MSG_SCHEMA_OFFLINE =
+  "Abra a coleta com internet uma vez para carregar os campos do avulso.";
 
 export type AvulsoFotoLocal = {
   id: string;
@@ -140,25 +143,57 @@ export default function AvulsoLancamentoModal({
   const [enviando, setEnviando] = useState(false);
   const [statusEnvio, setStatusEnvio] = useState<string | null>(null);
   const [draftReady, setDraftReady] = useState(false);
+  /** Offline sem schema em cache (coleta): não cair no legado silencioso. */
+  const [schemaIndisponivel, setSchemaIndisponivel] = useState(false);
   const uploadedByLocalIdRef = useRef<Record<string, UploadedCacheEntry>>({});
   const submitLockRef = useRef(false);
 
   const busy = loading || capturando || enviando;
-  const usarLegado = draftReady && camposCfg.length === 0;
+  const usarLegado = draftReady && !schemaIndisponivel && camposCfg.length === 0;
 
   useEffect(() => {
     if (!visible) {
       setDraftReady(false);
+      setSchemaIndisponivel(false);
       return;
     }
     let cancelled = false;
     void (async () => {
+      let schema: AvulsoCampoSchema[] | null = null;
+      let fromNetwork = false;
       try {
-        const schema = await schemaCamposAvulso(contextoCampos);
-        if (!cancelled) setCamposCfg(schema);
+        schema = await schemaCamposAvulso(contextoCampos);
+        fromNetwork = true;
       } catch {
-        if (!cancelled) setCamposCfg([]);
+        const cached =
+          useColetaDaySnapshotStore.getState().snapshot?.camposAvulsoPorContexto?.[
+            contextoCampos
+          ];
+        if (cached !== undefined) {
+          schema = cached;
+        }
       }
+      if (cancelled) return;
+
+      if (schema != null) {
+        setCamposCfg(schema);
+        setSchemaIndisponivel(false);
+        if (fromNetwork && contextoCampos === "COLETA_AVULSO") {
+          const snap = useColetaDaySnapshotStore.getState().snapshot;
+          if (snap) {
+            void useColetaDaySnapshotStore
+              .getState()
+              .patchCamposAvulso(contextoCampos, schema);
+          }
+        }
+      } else if (contextoCampos === "COLETA_AVULSO") {
+        setCamposCfg([]);
+        setSchemaIndisponivel(true);
+      } else {
+        setCamposCfg([]);
+        setSchemaIndisponivel(false);
+      }
+
       const draft = permitirFotos ? await loadAvulsoPhotoDraft(source) : null;
       if (cancelled) return;
       if (draft && draft.photos.length > 0) {
@@ -386,6 +421,10 @@ export default function AvulsoLancamentoModal({
   const handleConfirmar = useCallback(async () => {
     if (submitLockRef.current) return;
     if (!draftReady) return;
+    if (schemaIndisponivel) {
+      Alert.alert("Campos indisponíveis", MSG_SCHEMA_OFFLINE);
+      return;
+    }
 
     const validacao = usarLegado
       ? validarLancamentoAvulso(identificacao, quantidade)
@@ -513,6 +552,7 @@ export default function AvulsoLancamentoModal({
     camposValores,
     draftReady,
     usarLegado,
+    schemaIndisponivel,
   ]);
 
   const handleDescartar = useCallback(() => {
@@ -528,6 +568,12 @@ export default function AvulsoLancamentoModal({
             <Text style={styles.title}>
               {modoExcepcional ? "Avulso não registrado" : "Lançar Avulso"}
             </Text>
+
+            {schemaIndisponivel ? (
+              <Text style={[styles.help, { color: colors.warning || "#B45309", marginBottom: 12 }]}>
+                {MSG_SCHEMA_OFFLINE}
+              </Text>
+            ) : null}
 
             {modoExcepcional ? (
               <>
@@ -673,7 +719,7 @@ export default function AvulsoLancamentoModal({
               <TouchableOpacity
                 style={[styles.btnOk, (busy || !draftReady) && styles.btnDisabled]}
                 onPress={() => void handleConfirmar()}
-                disabled={busy || !draftReady}
+                disabled={busy || !draftReady || schemaIndisponivel}
               >
                 {enviando || loading ? (
                   <>
