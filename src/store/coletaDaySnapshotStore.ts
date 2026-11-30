@@ -6,6 +6,7 @@ import type {
   SituacaoBaseColeta,
   TotaisColetaBase,
 } from "../features/operacao/coletasApi";
+import type { AvulsoCampoSchema } from "../features/operacao/saidasApi";
 import { hojeOperacaoLocal } from "../features/operacao/utils/coletaSituacaoUi";
 
 const SNAPSHOT_FILE = "coleta_day_snapshot.json";
@@ -28,6 +29,8 @@ export type ColetaDaySnapshot = {
   bases: BaseItem[];
   situacaoItens: SituacaoBaseColeta[];
   estadoPorBaseId: Record<number, ColetaBaseLocalState>;
+  /** Schema de campos avulso por contexto (ex.: COLETA_AVULSO), cacheado online. */
+  camposAvulsoPorContexto?: Record<string, AvulsoCampoSchema[]>;
 };
 
 type ColetaDaySnapshotState = {
@@ -36,6 +39,10 @@ type ColetaDaySnapshotState = {
   hydrate: () => Promise<void>;
   saveSnapshot: ( partial: Omit<ColetaDaySnapshot, "version" | "savedAt">) => Promise<void>;
   patchEstadoBase: (baseId: number, patch: Partial<ColetaBaseLocalState>) => Promise<void>;
+  patchCamposAvulso: (
+    contexto: string,
+    campos: AvulsoCampoSchema[]
+  ) => Promise<void>;
   clear: () => Promise<void>;
 };
 
@@ -84,6 +91,7 @@ export const useColetaDaySnapshotStore = create<ColetaDaySnapshotState>((set, ge
 
   saveSnapshot: async (partial) => {
     const prev = get().snapshot;
+    const sameDay = prev?.dataOperacao === partial.dataOperacao;
     const next: ColetaDaySnapshot = {
       version: SNAPSHOT_VERSION,
       dataOperacao: partial.dataOperacao,
@@ -93,9 +101,15 @@ export const useColetaDaySnapshotStore = create<ColetaDaySnapshotState>((set, ge
       bases: partial.bases,
       situacaoItens: partial.situacaoItens,
       estadoPorBaseId: {
-        ...(prev?.dataOperacao === partial.dataOperacao ? prev.estadoPorBaseId : {}),
+        ...(sameDay ? prev.estadoPorBaseId : {}),
         ...partial.estadoPorBaseId,
       },
+      camposAvulsoPorContexto:
+        partial.camposAvulsoPorContexto !== undefined
+          ? partial.camposAvulsoPorContexto
+          : sameDay
+            ? prev?.camposAvulsoPorContexto
+            : undefined,
     };
     await writeDisk(next);
     set({ snapshot: next, hydrated: true });
@@ -115,6 +129,21 @@ export const useColetaDaySnapshotStore = create<ColetaDaySnapshotState>((set, ge
       estadoPorBaseId: {
         ...current.estadoPorBaseId,
         [baseId]: nextEstado,
+      },
+    };
+    await writeDisk(next);
+    set({ snapshot: next });
+  },
+
+  patchCamposAvulso: async (contexto, campos) => {
+    const current = get().snapshot;
+    if (!current) return;
+    const next: ColetaDaySnapshot = {
+      ...current,
+      savedAt: new Date().toISOString(),
+      camposAvulsoPorContexto: {
+        ...(current.camposAvulsoPorContexto || {}),
+        [contexto]: campos,
       },
     };
     await writeDisk(next);

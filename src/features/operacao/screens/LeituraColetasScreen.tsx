@@ -57,6 +57,7 @@ import {
   type TotaisColetaBase,
 } from "../coletasApi";
 import { listarBasesAtivas, type BaseItem } from "../basesApi";
+import { schemaCamposAvulso, type AvulsoCampoSchema } from "../saidasApi";
 import { isOnline } from "../../../services/outbox/networkStatus";
 import {
   enqueueColetaAvulso,
@@ -915,6 +916,8 @@ export default function LeituraColetasScreen() {
 
   const dataOperacaoRef = useRef(dataOperacao);
   dataOperacaoRef.current = dataOperacao;
+  /** Schema buscado online antes do snapshot existir (bases/situação em paralelo). */
+  const pendingCamposAvulsoRef = useRef<Record<string, AvulsoCampoSchema[]> | null>(null);
 
   /** Persiste com o que já está no store + overrides; não depende de state React (evita loop no foco). */
   const persistirSnapshotDia = useCallback(
@@ -922,6 +925,7 @@ export default function LeituraColetasScreen() {
       basesLista?: BaseItem[];
       situacaoItens?: SituacaoBaseColeta[];
       config?: ColetaOperacionalConfig | null;
+      camposAvulsoPorContexto?: Record<string, AvulsoCampoSchema[]>;
     }) => {
       const dataOp = dataOperacaoRef.current;
       const prevRaw = useColetaDaySnapshotStore.getState().snapshot;
@@ -934,6 +938,14 @@ export default function LeituraColetasScreen() {
       const situacaoItens = opts?.situacaoItens ?? prev?.situacaoItens ?? [];
       const config = opts?.config !== undefined ? opts.config : prev?.config ?? null;
       if (!basesLista.length && !situacaoItens.length) return;
+      const pendingCampos = pendingCamposAvulsoRef.current;
+      const camposAvulsoPorContexto =
+        opts?.camposAvulsoPorContexto !== undefined
+          ? opts.camposAvulsoPorContexto
+          : pendingCampos
+            ? { ...(prev?.camposAvulsoPorContexto || {}), ...pendingCampos }
+            : undefined;
+      if (pendingCampos) pendingCamposAvulsoRef.current = null;
       await useColetaDaySnapshotStore.getState().saveSnapshot({
         dataOperacao: dataOp,
         subBase:
@@ -942,6 +954,9 @@ export default function LeituraColetasScreen() {
         bases: basesLista,
         situacaoItens,
         estadoPorBaseId: prev?.estadoPorBaseId || {},
+        ...(camposAvulsoPorContexto !== undefined
+          ? { camposAvulsoPorContexto }
+          : {}),
       });
     },
     []
@@ -1001,6 +1016,12 @@ export default function LeituraColetasScreen() {
     try {
       const payload = await obterConfigColetaOperacional();
       setConfigColeta(payload);
+      let schemaColeta: AvulsoCampoSchema[] | null = null;
+      try {
+        schemaColeta = await schemaCamposAvulso("COLETA_AVULSO");
+      } catch {
+        /* mantém cache anterior se o schema falhar */
+      }
       const snap = snapshotDoDiaAtual(
         useColetaDaySnapshotStore.getState().snapshot,
         dataOperacao,
@@ -1011,7 +1032,18 @@ export default function LeituraColetasScreen() {
           ...snap,
           config: payload,
           estadoPorBaseId: snap.estadoPorBaseId,
+          camposAvulsoPorContexto: schemaColeta
+            ? {
+                ...(snap.camposAvulsoPorContexto || {}),
+                COLETA_AVULSO: schemaColeta,
+              }
+            : snap.camposAvulsoPorContexto,
         });
+      } else if (schemaColeta) {
+        pendingCamposAvulsoRef.current = {
+          ...(pendingCamposAvulsoRef.current || {}),
+          COLETA_AVULSO: schemaColeta,
+        };
       }
     } catch {
       const snap = snapshotDoDiaAtual(
