@@ -7,10 +7,12 @@ import {
   enviarColetaUnica,
   finalizarColetaOperacional,
   iniciarColetaOperacional,
+  lancarAvulsoColeta,
   lancarColetaManualOperacional,
   type ServicoColeta,
 } from "../../features/operacao/coletasApi";
 import { isNetworkOrTimeoutError, isTransientRefreshError } from "../apiClient";
+import { uploadAvulsoFotoPending } from "../deliveryPhotoService";
 import {
   loadManifest,
   persistAction,
@@ -134,9 +136,51 @@ function isColetaLoteEmAndamentoError(e: unknown): boolean {
 }
 
 function isColetaKindOrder(kind: OutboxDeliveryAction["kind"]): number {
-  if (kind === "coleta_leitura") return 0;
+  if (kind === "coleta_leitura" || kind === "coleta_avulso") return 0;
   if (kind === "coleta_finalizar") return 1;
   return 2;
+}
+
+function isColetaAvulsoEmAndamentoError(e: unknown): boolean {
+  const ax = e as AxiosError<{ detail?: { code?: string } | string }>;
+  const detail = ax.response?.data?.detail;
+  if (detail && typeof detail === "object") {
+    return (detail as { code?: string }).code === "COLETA_AVULSO_EM_ANDAMENTO";
+  }
+  return false;
+}
+
+async function uploadColetaAvulsoPhotos(
+  action: OutboxDeliveryAction
+): Promise<OutboxDeliveryAction> {
+  const pending = action.photos.filter(
+    (photo) => !(photo.status === "uploaded" && (photo.uploadedKeys?.length ?? 0) > 0)
+  );
+  if (pending.length === 0) return action;
+
+  const updatedPhotos = [...action.photos];
+  for (const photo of pending) {
+    const photoId = photo.photoId || createPhotoId();
+    const objectKey = await uploadAvulsoFotoPending({
+      uri: photo.localUri,
+      mimeType: "image/jpeg",
+      filename: `avulso_${photoId}.jpg`,
+      photoId,
+    });
+    const idx = updatedPhotos.findIndex((p) => p.localUri === photo.localUri);
+    if (idx >= 0) {
+      updatedPhotos[idx] = {
+        ...updatedPhotos[idx],
+        photoId,
+        status: "uploaded",
+        uploadedKeys: [objectKey],
+      };
+    }
+  }
+  const current = { ...action, photos: updatedPhotos };
+  await persistAction(current);
+  auditSync("sync_photos_ok", current, `uploaded=${pending.length}`);
+  return current;
 }
 
 /**
@@ -314,6 +358,40 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
       emptyBaseLocalState();
     await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
       pendentesLeitura: Math.max(0, (prev.pendentesLeitura || 0) - 1),
+      idExecucao: idExecucao || prev.idExecucao,
+    });
+  } else if (current.kind === "coleta_avulso") {
+    const quantidade = Math.max(1, Math.floor(Number(current.avulsoQuantidade) || 1));
+    if (current.fotoObrigatoria && current.photos.length === 0) {
+      throw new Error("Avulso sem foto obrigatória na fila.");
+    }
+    current = await uploadColetaAvulsoPhotos(current);
+    trackSyncStage("photos_ok", current, startedAt, {
+      photo_count: current.photos.length,
+    });
+    const fotoObjectKeys = current.photos
+      .map((p) => (p.uploadedKeys && p.uploadedKeys[0]) || "")
+      .filter(Boolean);
+    const photoIds = current.photos.map((p) => p.photoId || createPhotoId());
+    try {
+      await lancarAvulsoColeta({
+        base: baseNome,
+        identificacao: current.avulsoIdentificacao ?? null,
+        quantidade,
+        fotoObjectKeys,
+        photoIds,
+        campos: current.avulsoCampos,
+        dataOperacao: current.dataOperacao,
+        clientActionId: current.clientActionId,
+      });
+    } catch (e) {
+      if (isColetaAvulsoEmAndamentoError(e)) throw e;
+      throw e;
+    }
+    const prev =
+      useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
+      emptyBaseLocalState();
+    await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
       idExecucao: idExecucao || prev.idExecucao,
     });
   } else if (current.kind === "coleta_finalizar") {

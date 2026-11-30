@@ -5,6 +5,7 @@ export type OutboxActionKind =
   | "ausente"
   | "devolucao"
   | "coleta_leitura"
+  | "coleta_avulso"
   | "coleta_finalizar";
 
 export type OutboxPhotoEntry = {
@@ -49,6 +50,10 @@ export type OutboxDeliveryAction = {
   item?: ColetaLeituraItemPayload;
   idExecucao?: number;
   finalizarModo?: "coletado" | "sem_volume";
+  /** PRD-020.1 avulso offline */
+  avulsoIdentificacao?: string | null;
+  avulsoQuantidade?: number;
+  avulsoCampos?: Record<string, string>;
 };
 
 export type OutboxManifest = {
@@ -68,5 +73,9 @@ export function createClientActionId(): string {
 }
 
 export function isColetaOutboxKind(kind: OutboxActionKind): boolean {
-  return kind === "coleta_leitura" || kind === "coleta_finalizar";
+  return (
+    kind === "coleta_leitura" ||
+    kind === "coleta_avulso" ||
+    kind === "coleta_finalizar"
+  );
 }

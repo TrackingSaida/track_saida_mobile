@@ -127,20 +127,29 @@ export async function lancarAvulsoColeta(params: {
   photoIds?: string[];
   campos?: Record<string, string>;
   dataOperacao?: string | null;
+  clientActionId?: string | null;
 }): Promise<ColetaLancarAvulsoResult> {
   const keys = (params.fotoObjectKeys || []).map((k) => String(k || "").trim()).filter(Boolean);
   const ids = (params.photoIds || []).map((k) => (k == null ? null : String(k)));
-  const { data } = await client.post<ColetaLancarAvulsoResult>("/coletas/lancar-avulso", {
-    base: params.base,
-    quantidade: params.quantidade,
-    ...(params.identificacao ? { identificacao: params.identificacao } : {}),
-    ...(params.campos && Object.keys(params.campos).length ? { campos: params.campos } : {}),
-    ...(keys[0] ? { foto_object_key: keys[0] } : {}),
-    ...(keys.length ? { foto_object_keys: keys } : {}),
-    ...(ids[0] ? { photo_id: ids[0] } : {}),
-    ...(ids.length ? { photo_ids: ids } : {}),
-    ...(params.dataOperacao ? { data_operacao: params.dataOperacao } : {}),
-  });
+  const headers =
+    params.clientActionId && String(params.clientActionId).trim()
+      ? { "X-Client-Action-Id": String(params.clientActionId).trim() }
+      : undefined;
+  const { data } = await client.post<ColetaLancarAvulsoResult>(
+    "/coletas/lancar-avulso",
+    {
+      base: params.base,
+      quantidade: params.quantidade,
+      ...(params.identificacao ? { identificacao: params.identificacao } : {}),
+      ...(params.campos && Object.keys(params.campos).length ? { campos: params.campos } : {}),
+      ...(keys[0] ? { foto_object_key: keys[0] } : {}),
+      ...(keys.length ? { foto_object_keys: keys } : {}),
+      ...(ids[0] ? { photo_id: ids[0] } : {}),
+      ...(ids.length ? { photo_ids: ids } : {}),
+      ...(params.dataOperacao ? { data_operacao: params.dataOperacao } : {}),
+    },
+    headers ? { headers } : undefined
+  );
   return data;
 }
 

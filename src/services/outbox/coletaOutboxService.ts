@@ -4,10 +4,11 @@ import {
   useColetaDaySnapshotStore,
 } from "../../store/coletaDaySnapshotStore";
 import type { TotaisColetaBase } from "../../features/operacao/coletasApi";
-import { persistAction } from "./outboxStorage";
+import { copyPhotosForAction, persistAction } from "./outboxStorage";
 import {
   createActionId,
   createClientActionId,
+  createPhotoId,
   type ColetaLeituraItemPayload,
   type OutboxDeliveryAction,
 } from "./types";
@@ -89,6 +90,81 @@ export async function enqueueColetaLeitura(params: {
   await useOutboxStore.getState().refresh();
   console.info(
     `[audit_coleta] outbox_enqueued kind=coleta_leitura actionId=${actionId} baseId=${params.baseId} codigo=${codigoKey}`
+  );
+  void processOutboxQueue();
+  return { queued: true, actionId, clientActionId };
+}
+
+/**
+ * PRD-020.1: avulso de coleta offline (fotos locais → upload no sync).
+ */
+export async function enqueueColetaAvulso(params: {
+  baseId: number;
+  baseNome: string;
+  dataOperacao: string;
+  identificacao?: string | null;
+  quantidade: number;
+  photoUris: string[];
+  fotoObrigatoria: boolean;
+  campos?: Record<string, string>;
+  clientActionId?: string;
+}): Promise<EnqueueColetaResult> {
+  const quantidade = Math.max(1, Math.floor(Number(params.quantidade) || 1));
+  const clientActionId = params.clientActionId || createClientActionId();
+
+  const snap = useColetaDaySnapshotStore.getState().snapshot;
+  const prev = snap?.estadoPorBaseId[params.baseId] || emptyBaseLocalState();
+  if (prev.finalizadaLocal) {
+    throw new Error(
+      "Esta base já foi finalizada offline. Aguarde a sincronização ou escolha outra base."
+    );
+  }
+
+  if (params.fotoObrigatoria && params.photoUris.length === 0) {
+    throw new Error("É necessário enviar foto ao lançar avulso.");
+  }
+
+  const actionId = createActionId();
+  const photoIds = params.photoUris.map(() => createPhotoId());
+  const photoEntries = await copyPhotosForAction(actionId, params.photoUris);
+  const action: OutboxDeliveryAction = {
+    actionId,
+    clientActionId,
+    kind: "coleta_avulso",
+    idSaidas: [],
+    createdAt: Date.now(),
+    attempts: 0,
+    state: "pending",
+    photos: photoEntries.map((p, index) => ({
+      localUri: p.localUri,
+      photoId: photoIds[index],
+      status: "pending" as const,
+    })),
+    fotoObrigatoria: params.fotoObrigatoria,
+    baseId: params.baseId,
+    baseNome: params.baseNome,
+    dataOperacao: params.dataOperacao,
+    avulsoIdentificacao: params.identificacao ?? null,
+    avulsoQuantidade: quantidade,
+    ...(params.campos && Object.keys(params.campos).length
+      ? { avulsoCampos: params.campos }
+      : {}),
+  };
+  await persistAction(action);
+
+  let totais = prev.totaisLocais;
+  for (let i = 0; i < quantidade; i++) {
+    totais = bumpTotais(totais, "Avulso");
+  }
+  await useColetaDaySnapshotStore.getState().patchEstadoBase(params.baseId, {
+    totaisLocais: totais,
+    finalizadaLocal: false,
+    idExecucao: prev.idExecucao,
+  });
+
+  await useOutboxStore.getState().refresh();
+  console.info(
+    `[audit_coleta] outbox_enqueued kind=coleta_avulso actionId=${actionId} baseId=${params.baseId} qtd=${quantidade} photos=${photoEntries.length}`
   );
   void processOutboxQueue();
   return { queued: true, actionId, clientActionId };

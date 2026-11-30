@@ -59,6 +59,7 @@ import {
 import { listarBasesAtivas, type BaseItem } from "../basesApi";
 import { isOnline } from "../../../services/outbox/networkStatus";
 import {
+  enqueueColetaAvulso,
   enqueueColetaFinalizar,
   enqueueColetaLeitura,
 } from "../../../services/outbox/coletaOutboxService";
@@ -219,6 +220,8 @@ export default function LeituraColetasScreen() {
   const [modoLeitorFisico, setModoLeitorFisico] = useState(false);
   const [modoManual, setModoManual] = useState(false);
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
+  /** PRD-020.1: true = foto fica local e entra na outbox. */
+  const [avulsoDeferUpload, setAvulsoDeferUpload] = useState(false);
   const holdScannerCamera = avulsoModalVisible || photoCaptureActive;
   const [configColeta, setConfigColeta] = useState<ColetaOperacionalConfig | null>(null);
   const [quantidadesVisible, setQuantidadesVisible] = useState(false);
@@ -910,34 +913,38 @@ export default function LeituraColetasScreen() {
     [aplicarSituacaoItens]
   );
 
+  const dataOperacaoRef = useRef(dataOperacao);
+  dataOperacaoRef.current = dataOperacao;
+
+  /** Persiste com o que já está no store + overrides; não depende de state React (evita loop no foco). */
   const persistirSnapshotDia = useCallback(
     async (opts?: {
       basesLista?: BaseItem[];
       situacaoItens?: SituacaoBaseColeta[];
       config?: ColetaOperacionalConfig | null;
     }) => {
-      const prev = useColetaDaySnapshotStore.getState().snapshot;
-      const basesLista = opts?.basesLista ?? bases;
-      const situacaoItens =
-        opts?.situacaoItens ??
-        Object.values({
-          ...Object.fromEntries(
-            (prev?.situacaoItens || []).map((i) => [i.base_id, i])
-          ),
-          ...situacaoPorBaseId,
-        });
-      const config = opts?.config !== undefined ? opts.config : configColeta;
+      const dataOp = dataOperacaoRef.current;
+      const prevRaw = useColetaDaySnapshotStore.getState().snapshot;
+      const prev = snapshotDoDiaAtual(
+        prevRaw,
+        dataOp,
+        useAuthStore.getState().currentUser?.sub_base
+      );
+      const basesLista = opts?.basesLista ?? prev?.bases ?? [];
+      const situacaoItens = opts?.situacaoItens ?? prev?.situacaoItens ?? [];
+      const config = opts?.config !== undefined ? opts.config : prev?.config ?? null;
       if (!basesLista.length && !situacaoItens.length) return;
       await useColetaDaySnapshotStore.getState().saveSnapshot({
-        dataOperacao,
-        subBase: currentUser?.sub_base || prev?.subBase || "",
+        dataOperacao: dataOp,
+        subBase:
+          useAuthStore.getState().currentUser?.sub_base || prev?.subBase || "",
         config,
         bases: basesLista,
         situacaoItens,
         estadoPorBaseId: prev?.estadoPorBaseId || {},
       });
     },
-    [bases, configColeta, currentUser?.sub_base, dataOperacao, situacaoPorBaseId]
+    []
   );
 
   /** Participação vazia do usuário atual elegível a DELETE (mesmos gates de podeVoltarPendente). */
@@ -1084,7 +1091,9 @@ export default function LeituraColetasScreen() {
     try {
       const lista = await listarBasesAtivas();
       setBases(lista);
-      await persistirSnapshotDia({ basesLista: lista });
+      // Libera a folha assim que a lista chega; snapshot não bloqueia o seletor.
+      setCarregandoBases(false);
+      void persistirSnapshotDia({ basesLista: lista });
       const selecionadaNome = aplicarSelecaoPendente(lista);
       if (selecionadaNome) {
         const item = lista.find((b) => b.base === selecionadaNome);
@@ -1167,32 +1176,49 @@ export default function LeituraColetasScreen() {
     }
   }, [currentUser?.role, route]);
 
+  const aplicarSnapshotOfflineRef = useRef(aplicarSnapshotOffline);
+  aplicarSnapshotOfflineRef.current = aplicarSnapshotOffline;
+  const capturarParametroRotaRef = useRef(capturarParametroRota);
+  capturarParametroRotaRef.current = capturarParametroRota;
+  const carregarBasesRef = useRef(carregarBases);
+  carregarBasesRef.current = carregarBases;
+  const carregarConfigRef = useRef(carregarConfig);
+  carregarConfigRef.current = carregarConfig;
+  const carregarSituacaoRef = useRef(carregarSituacao);
+  carregarSituacaoRef.current = carregarSituacao;
+  const liberarParticipacaoVaziaAtualRef = useRef(liberarParticipacaoVaziaAtual);
+  liberarParticipacaoVaziaAtualRef.current = liberarParticipacaoVaziaAtual;
+  const ownerTipoBaseRef = useRef(ownerTipoBase);
+  ownerTipoBaseRef.current = ownerTipoBase;
+
   useFocusEffect(
     useCallback(() => {
-      capturarParametroRota();
+      capturarParametroRotaRef.current();
+      const dataOp = dataOperacaoRef.current;
+      const subBase = useAuthStore.getState().currentUser?.sub_base;
       void (async () => {
         await useColetaDaySnapshotStore.getState().hydrate();
         const online = await isOnline();
         if (!online) {
           const snap = snapshotDoDiaAtual(
             useColetaDaySnapshotStore.getState().snapshot,
-            dataOperacao,
-            currentUser?.sub_base
+            dataOp,
+            subBase
           );
           if (snap) {
-            aplicarSnapshotOffline(snap);
+            aplicarSnapshotOfflineRef.current(snap);
             setCarregandoBases(false);
             return;
           }
           Alert.alert(
             "Sem conexão",
-            `Carregue a lista de ${ownerTipoBase ? "sellers" : "bases"} com internet neste aparelho para bipar offline.`
+            `Carregue a lista de ${ownerTipoBaseRef.current ? "sellers" : "bases"} com internet neste aparelho para bipar offline.`
           );
           return;
         }
-        void carregarBases();
-        void carregarSituacao();
-        void carregarConfig();
+        void carregarBasesRef.current();
+        void carregarSituacaoRef.current();
+        void carregarConfigRef.current();
       })();
       if (cameraPausadaPorLeituras.current) {
         cameraPausadaPorLeituras.current = false;
@@ -1200,19 +1226,9 @@ export default function LeituraColetasScreen() {
       }
       return () => {
         // Só ao sair da tela: se não houve lançamento, base volta a Pendente.
-        void liberarParticipacaoVaziaAtual();
+        void liberarParticipacaoVaziaAtualRef.current();
       };
-    }, [
-      aplicarSnapshotOffline,
-      capturarParametroRota,
-      carregarBases,
-      carregarConfig,
-      carregarSituacao,
-      currentUser?.sub_base,
-      dataOperacao,
-      liberarParticipacaoVaziaAtual,
-      ownerTipoBase,
-    ])
+    }, [dataOperacao])
   );
 
   const selecionarBase = useCallback(
@@ -2129,15 +2145,51 @@ export default function LeituraColetasScreen() {
       quantidade: number;
       fotoObjectKeys: string[];
       photoIds: string[];
+      localPhotoUris?: string[];
       campos?: Record<string, string>;
     }) => {
       const baseTrimmed = base.trim();
-      if (!baseTrimmed) {
+      if (!baseTrimmed || !baseSelecionada?.id_base) {
         throw new Error(
           `Selecione ${entidadeArticle} ${entidadeLabelLower} antes de lançar o avulso.`
         );
-      }      setLoading(true);
+      }
+      setLoading(true);
       try {
+        const online = await isOnline();
+        const localUris = payload.localPhotoUris || [];
+        if (!online || localUris.length > 0) {
+          await enqueueColetaAvulso({
+            baseId: baseSelecionada.id_base,
+            baseNome: baseTrimmed,
+            dataOperacao,
+            identificacao: payload.identificacao,
+            quantidade: payload.quantidade,
+            photoUris: localUris,
+            fotoObrigatoria: effectiveAvulsoExigeFoto(currentUser),
+            campos: payload.campos,
+          });
+          const local = useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[
+            baseSelecionada.id_base
+          ];
+          if (local?.totaisLocais) {
+            aplicarTotais(local.totaisLocais);
+          }
+          setUltimaLeitura({
+            codigo: payload.identificacao?.trim() || "Avulso",
+            servico: "Avulso",
+            status: "enviado",
+          });
+          setAvulsoModalVisible(false);
+          playSound("success");
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          pushFeedback(
+            "sucesso",
+            "Avulso salvo neste aparelho. Envia quando houver internet."
+          );
+          return;
+        }
+
         const result = await lancarAvulsoColeta({
           base: baseTrimmed,
           identificacao: payload.identificacao,
@@ -2184,6 +2236,7 @@ export default function LeituraColetasScreen() {
       base,
       baseSelecionada?.id_base,
       carregarResumoBase,
+      currentUser,
       dataOperacao,
       entidadeLabelLower,
       entidadeArticle,
@@ -2687,7 +2740,12 @@ export default function LeituraColetasScreen() {
                 styles.outrasAcoesRow,
                 !podeMarcarSemVolume ? { borderBottomWidth: 0 } : null,
               ]}
-              onPress={() => setAvulsoModalVisible(true)}
+              onPress={() => {
+                void (async () => {
+                  setAvulsoDeferUpload(!(await isOnline()));
+                  setAvulsoModalVisible(true);
+                })();
+              }}
               disabled={loading}
               accessibilityRole="button"
               accessibilityLabel="Lançar avulso"
@@ -2969,7 +3027,7 @@ export default function LeituraColetasScreen() {
           <Pressable style={styles.pickerSheet} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.pickerTitle}>Escolher {entidadeLabel}</Text>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}>
-              {carregandoBases ? (
+              {carregandoBases && bases.length === 0 ? (
                 <ActivityIndicator color={colors.primary} style={{ marginVertical: 24 }} />
               ) : bases.length === 0 ? (
                 <Text style={[styles.infoText, { paddingVertical: 16 }]}>
@@ -3319,6 +3377,7 @@ export default function LeituraColetasScreen() {
         permitirFotos={effectiveAvulsoPermitirFotos(currentUser)}
         source="coleta"
         contextoCampos="COLETA_AVULSO"
+        deferPhotoUpload={avulsoDeferUpload}
         onClose={() => setAvulsoModalVisible(false)}
         onConfirm={handleLancarAvulso}
       />
