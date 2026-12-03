@@ -1,6 +1,6 @@
 {
   "name": "track_saida_mobile",
-  "version": "1.16.15",
+  "version": "1.16.16",
   "main": "index.ts",
   "scripts": {
     "postinstall": "patch-package",
@@ -42,6 +42,7 @@
     "expo-status-bar": "~3.0.9",
     "expo-task-manager": "~14.0.9",
     "expo-text-extractor": "2.0.0",
+    "expo-updates": "~29.0.20",
     "lottie-react-native": "~7.3.1",
     "react": "19.1.0",
     "react-native": "0.81.5",
