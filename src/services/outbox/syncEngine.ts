@@ -32,6 +32,8 @@ import {
   emptyBaseLocalState,
   useColetaDaySnapshotStore,
 } from "../../store/coletaDaySnapshotStore";
+import { useAuthStore } from "../../store/authStore";
+import { permiteLeituraColeta, permiteManualColeta } from "../../utils/role";
 import {
   buildRouteReconcileDeps,
   reconcileActiveRouteState,
@@ -42,6 +44,16 @@ import {
   uploadDevolucaoPhotosForDeliveryIds,
   uploadEntreguePhotosForDeliveryIds,
 } from "../../features/entregas/utils/deliveryPhotoBatch";
+
+/** Owner só-manual (ex.: Giro) não pode iniciar sync em modo leitura. */
+function metodoIniciarColeta(action: OutboxDeliveryAction): "codigo" | "coleta_manual" {
+  if (action.kind === "coleta_leitura") return "codigo";
+  const user = useAuthStore.getState().currentUser;
+  if (!permiteLeituraColeta(user) && permiteManualColeta(user)) {
+    return "coleta_manual";
+  }
+  return "codigo";
+}
 
 const MAX_ATTEMPTS = 5;
 const OBSOLETE_REPAIR_KEY = "outbox_obsolete_repair_v1";
@@ -255,9 +267,10 @@ async function ensureColetaExecucao(action: OutboxDeliveryAction): Promise<numbe
     throw new Error("Ação de coleta sem baseId.");
   }
   const dataOperacao = action.dataOperacao;
+  const metodo = metodoIniciarColeta(action);
   try {
     const exec = await iniciarColetaOperacional(baseId, {
-      metodo: "codigo",
+      metodo,
       ...(dataOperacao ? { data_operacao: dataOperacao } : {}),
     });
     const id = Number(exec?.id_execucao) || 0;
@@ -273,7 +286,7 @@ async function ensureColetaExecucao(action: OutboxDeliveryAction): Promise<numbe
         | undefined;
       if (detail && typeof detail === "object" && detail.pode_ajudar) {
         const exec = await iniciarColetaOperacional(baseId, {
-          metodo: "codigo",
+          metodo,
           ajudar: true,
           ...(dataOperacao ? { data_operacao: dataOperacao } : {}),
         });

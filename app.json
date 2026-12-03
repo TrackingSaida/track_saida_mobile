@@ -2,12 +2,21 @@
   "expo": {
     "name": "ROTEVO",
     "slug": "track_saida_mobile",
-    "version": "1.16.15",
+    "version": "1.16.16",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "scheme": "rotevo",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/e3e08c21-f540-4b5a-848b-334b34c03148",
+      "fallbackToCacheTimeout": 0,
+      "checkAutomatically": "ON_LOAD",
+      "enabled": true
+    },
     "plugins": [
       "./plugins/withPlayLargeScreenCompat.js",
       "expo-font",
