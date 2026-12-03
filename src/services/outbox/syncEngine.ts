@@ -124,18 +124,30 @@ function isColetaJaColetadoError(e: unknown): boolean {
   return /já coletad|ja coletad|duplicad/i.test(text);
 }
 
-/** 409 que realmente significa “já finalizado / sem volume já aplicado”. */
-function isColetaFinalizarIdempotentError(e: unknown): boolean {
+function isVolumeExistenteError(e: unknown): boolean {
   if (!axios.isAxiosError(e) || e.response?.status !== 409) return false;
   const detail = e.response?.data?.detail;
   if (detail && typeof detail === "object") {
+    return String((detail as { code?: string }).code || "") === "VOLUME_EXISTENTE";
+  }
+  return false;
+}
+
+/** 409 que realmente significa “já finalizado / sem volume já aplicado”. */
+function isColetaFinalizarIdempotentError(e: unknown): boolean {
+  if (!axios.isAxiosError(e) || e.response?.status !== 409) return false;
+  // Recusa por volume existente não é sucesso: a fila deve falhar e reverter o grupo local.
+  if (isVolumeExistenteError(e)) return false;
+  const detail = e.response?.data?.detail;
+  if (detail && typeof detail === "object") {
     const code = String((detail as { code?: string }).code || "");
+    if (code === "VOLUME_EXISTENTE") return false;
     if (/JA_FINALIZ|JA_COLETAD|SEM_VOLUME|FINALIZAD/i.test(code)) return true;
     const msg = String((detail as { message?: string; mensagem?: string }).message || (detail as { mensagem?: string }).mensagem || "");
-    if (/já (foi )?finaliz|já coletad|sem volume|participação.*finaliz/i.test(msg)) return true;
+    if (/já (foi )?finaliz|já coletad|já.*sem volume|marcada como sem volume|participação.*finaliz/i.test(msg)) return true;
   }
   const text = typeof detail === "string" ? detail : "";
-  return /já (foi )?finaliz|já coletad|sem volume|participação.*finaliz/i.test(text);
+  return /já (foi )?finaliz|já coletad|já.*sem volume|marcada como sem volume|participação.*finaliz/i.test(text);
 }
 
 function isColetaLoteEmAndamentoError(e: unknown): boolean {
@@ -420,6 +432,14 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
           origem_cliente: "mobile",
         });
       } catch (e) {
+        if (isVolumeExistenteError(e)) {
+          await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+            finalizadaLocal: false,
+            modoFinalizar: undefined,
+          });
+          auditSync("sync_volume_existente", current, "coleta_sem_volume_volume_existente");
+          throw e;
+        }
         if (isColetaFinalizarIdempotentError(e)) {
           auditSync("sync_mark_already_finalized", current, "coleta_sem_volume_409");
         } else {

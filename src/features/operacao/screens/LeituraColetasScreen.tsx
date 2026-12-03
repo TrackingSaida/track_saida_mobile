@@ -1670,6 +1670,28 @@ export default function LeituraColetasScreen() {
     totaisColeta.total,
   ]);
 
+  const baseJaTemVolumeConhecido = useCallback(() => {
+    const localEstado =
+      baseSelecionada?.id_base != null
+        ? useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseSelecionada.id_base]
+        : undefined;
+    const totalSituacao = Number(situacaoSelecionada?.total) || 0;
+    const totalResumo = Number(totaisColeta.total) || 0;
+    const totalLocal = Number(localEstado?.totaisLocais?.total) || 0;
+    const pendentes = Number(localEstado?.pendentesLeitura) || 0;
+    const totalParticipantes = (situacaoSelecionada?.participantes || []).reduce(
+      (acc, p) => acc + (Number(p.total) || 0),
+      0
+    );
+    return (
+      totalSituacao > 0 ||
+      totalResumo > 0 ||
+      totalLocal > 0 ||
+      pendentes > 0 ||
+      totalParticipantes > 0
+    );
+  }, [baseSelecionada?.id_base, situacaoSelecionada, totaisColeta.total]);
+
   const salvarQuantidades = useCallback(async () => {
     if (!baseSelecionada) return;
     const numero = (value: string) => {
@@ -1679,6 +1701,13 @@ export default function LeituraColetasScreen() {
     const acrescentar = manualAcrescentar || (isRetroativo && totaisColeta.total > 0);
     if (acrescentar && semVolume) {
       Alert.alert("Atenção", "No acréscimo, informe a quantidade a somar (não use Sem volume).");
+      return;
+    }
+    if (semVolume && baseJaTemVolumeConhecido()) {
+      Alert.alert(
+        "Não é possível marcar",
+        "Esta base já possui pacotes coletados neste dia. Não é possível marcar sem volume."
+      );
       return;
     }
     const valores = semVolume
@@ -1753,6 +1782,7 @@ export default function LeituraColetasScreen() {
       setLoading(false);
     }
   }, [
+    baseJaTemVolumeConhecido,
     baseSelecionada,
     carregarResumoBase,
     carregarSituacao,
@@ -1778,6 +1808,13 @@ export default function LeituraColetasScreen() {
       Alert.alert("Sem permissão", "Somente root, admin ou operador pode marcar sem volume.");
       return;
     }
+    if (baseJaTemVolumeConhecido()) {
+      Alert.alert(
+        "Não é possível marcar",
+        "Esta base já possui pacotes coletados neste dia. Não é possível marcar sem volume."
+      );
+      return;
+    }
     Alert.alert(
       "Marcar sem volume",
       `Confirma que não houve coleta nesta ${entidadeLabelLower} hoje?`,
@@ -1790,6 +1827,13 @@ export default function LeituraColetasScreen() {
             void (async () => {
               setLoading(true);
               try {
+                if (baseJaTemVolumeConhecido()) {
+                  Alert.alert(
+                    "Não é possível marcar",
+                    "Esta base já possui pacotes coletados neste dia. Não é possível marcar sem volume."
+                  );
+                  return;
+                }
                 await enqueueColetaFinalizar({
                   baseId: baseSelecionada.id_base,
                   baseNome: baseSelecionada.base,
@@ -1827,6 +1871,7 @@ export default function LeituraColetasScreen() {
       ]
     );
   }, [
+    baseJaTemVolumeConhecido,
     baseSelecionada,
     dataOperacao,
     entidadeArticle,
