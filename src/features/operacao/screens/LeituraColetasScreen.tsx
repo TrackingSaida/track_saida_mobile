@@ -223,6 +223,7 @@ export default function LeituraColetasScreen() {
   const [cameraAtiva, setCameraAtiva] = useState(false);
   const [modoLeitorFisico, setModoLeitorFisico] = useState(false);
   const [modoManual, setModoManual] = useState(false);
+  const [opcoesCameraAbertas, setOpcoesCameraAbertas] = useState(false);
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
   /** PRD-020.1: true = foto fica local e entra na outbox. */
   const [avulsoDeferUpload, setAvulsoDeferUpload] = useState(false);
@@ -757,16 +758,111 @@ export default function LeituraColetasScreen() {
           right: 16,
           zIndex: 10,
         },
-        cameraBackText: { fontSize: 16, color: "#fff", marginBottom: 6, fontWeight: "600" },
-        cameraTitle: { fontSize: 20, fontWeight: "700", color: "#fff" },
-        cameraSubtitle: { fontSize: 14, color: "rgba(255,255,255,0.9)", marginTop: 4 },
+        cameraHeaderRow: {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        },
+        cameraBackText: { fontSize: 16, color: "#fff", fontWeight: "600" },
+        cameraMeta: { flex: 1, alignItems: "flex-end" },
+        cameraMetaLine: {
+          fontSize: 13,
+          color: "rgba(255,255,255,0.92)",
+          fontWeight: "600",
+          textAlign: "right",
+        },
+        cameraMetaMuted: {
+          fontSize: 12,
+          color: "rgba(255,255,255,0.75)",
+          marginTop: 2,
+          textAlign: "right",
+        },
+        cameraContadorRow: {
+          flexDirection: "row",
+          justifyContent: "center",
+          alignItems: "center",
+          gap: 6,
+          marginBottom: 8,
+        },
+        cameraContadorBadge: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+          borderRadius: 999,
+          paddingVertical: 5,
+          paddingHorizontal: 10,
+        },
+        cameraContadorNum: { fontSize: 13, fontWeight: "800", color: "#fff" },
+        cameraContadorLabel: { fontSize: 11, fontWeight: "700", color: "rgba(255,255,255,0.92)" },
+        badgeShopeeCam: { backgroundColor: "rgba(238,77,45,0.85)" },
+        badgeMlCam: { backgroundColor: "rgba(255,230,0,0.9)" },
+        badgeAvulsoCam: { backgroundColor: "rgba(13,110,253,0.85)" },
+        badgeMlCamText: { color: "#1a1a2e" },
         cameraFooter: {
           position: "absolute",
-          bottom: Math.max(24, insets.bottom + 8),
-          left: 16,
-          right: 16,
-          zIndex: 10,
+          bottom: 0,
+          left: 14,
+          right: 14,
+          zIndex: 12,
+          paddingBottom: Math.max(20, insets.bottom + 6),
+          gap: 8,
         },
+        cameraFooterBox: {
+          backgroundColor: "rgba(0,0,0,0.55)",
+          borderRadius: 10,
+          paddingVertical: 8,
+          paddingHorizontal: 12,
+          borderWidth: 1,
+          borderColor: "rgba(255,255,255,0.15)",
+          marginBottom: 4,
+        },
+        cameraFooterLabel: { fontSize: 10, color: "rgba(255,255,255,0.7)", marginBottom: 2 },
+        cameraFooterCodigo: { fontSize: 14, fontWeight: "700", color: "#fff" },
+        cameraFooterStatus: { fontSize: 12, color: "rgba(255,255,255,0.88)" },
+        cameraMaisOpcoesToggle: {
+          paddingVertical: 8,
+          alignItems: "center",
+          flexDirection: "row",
+          justifyContent: "center",
+          gap: 4,
+        },
+        cameraMaisOpcoesText: {
+          fontSize: 14,
+          color: "rgba(255,255,255,0.88)",
+          fontWeight: "600",
+        },
+        btnRemoverLeitura: {
+          backgroundColor: "#dc3545",
+          paddingVertical: 13,
+          borderRadius: 12,
+          alignItems: "center",
+        },
+        btnAvulsoGhost: {
+          backgroundColor: "transparent",
+          borderWidth: 1,
+          borderColor: "rgba(255,255,255,0.45)",
+          paddingVertical: 11,
+          borderRadius: 12,
+          alignItems: "center",
+        },
+        btnAvulsoGhostText: { color: "#fff", fontSize: 14, fontWeight: "600" },
+        btnFinalizarColeta: {
+          marginTop: 14,
+          paddingVertical: 14,
+          paddingHorizontal: 16,
+          borderRadius: 12,
+          backgroundColor: "#198754",
+          alignItems: "center",
+          justifyContent: "center",
+        },
+        btnFinalizarColetaText: {
+          color: "#fff",
+          fontSize: 16,
+          fontWeight: "800",
+        },
+        linkManualWhite: { paddingVertical: 8, alignItems: "center" },
+        linkManualTextWhite: { fontSize: 14, color: "rgba(255,255,255,0.92)" },
         permissionText: {
           fontSize: 16,
           color: colors.text,
@@ -3010,6 +3106,21 @@ export default function LeituraColetasScreen() {
             <Text style={styles.ultimaLeituraSub}>Aguardando leitura nesta base</Text>
           )}
         </View>
+        {baseSelecionadaOk && !ignorarColeta ? (
+          <TouchableOpacity
+            style={[styles.btnFinalizarColeta, loading && { opacity: 0.7 }]}
+            onPress={() => void handleFinalizarColeta()}
+            disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel="Finalizar coleta"
+          >
+            {loading ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.btnFinalizarColetaText}>Finalizar coleta</Text>
+            )}
+          </TouchableOpacity>
+        ) : null}
         {baseSelecionadaOk ? (
           <TouchableOpacity
             style={[styles.baseCta, { marginTop: 14 }]}
@@ -3067,15 +3178,6 @@ export default function LeituraColetasScreen() {
                 <Text style={styles.btnTextPrimary}>Registrar coleta</Text>
               )}
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.btnPrimary, { marginTop: 12, backgroundColor: "#198754" }]}
-              onPress={() => void handleFinalizarColeta()}
-              disabled={loading}
-              accessibilityLabel="Finalizar coleta"
-            >
-              <Text style={styles.btnTextPrimary}>Finalizar</Text>
-            </TouchableOpacity>
-
           </View>
         ) : modoLeitorFisico ? (
           <PhysicalScannerInput
@@ -3097,36 +3199,42 @@ export default function LeituraColetasScreen() {
                 <Text style={styles.btnTextOutline}>Digitar código manualmente</Text>
               </TouchableOpacity>
             ) : null}
-            <TouchableOpacity
-              style={[styles.btnPrimary, { marginTop: 8, backgroundColor: "#198754" }]}
-              onPress={() => void handleFinalizarColeta()}
-              disabled={loading}
-              accessibilityLabel="Finalizar coleta"
-            >
-              <Text style={styles.btnTextPrimary}>Finalizar</Text>
-            </TouchableOpacity>
           </PhysicalScannerInput>
         ) : (
         <View style={styles.cameraModalOverlay}>
           <View style={styles.cameraHeader}>
-            <TouchableOpacity onPress={handleVoltarComPendencia}>
-              <Text style={styles.cameraBackText}>← Voltar</Text>
-            </TouchableOpacity>
-            <Text style={styles.cameraTitle}>Escanear código de coleta</Text>
-            <Text style={styles.cameraSubtitle}>
-              Aponte para o QRCode. As leituras serão enviadas em tempo real.
-            </Text>
+            <View style={styles.cameraHeaderRow}>
+              <TouchableOpacity
+                onPress={handleVoltarComPendencia}
+                accessibilityLabel="Fechar câmera"
+              >
+                <Text style={styles.cameraBackText}>← Fechar</Text>
+              </TouchableOpacity>
+              <View style={styles.cameraMeta}>
+                <Text style={styles.cameraMetaLine} numberOfLines={1}>
+                  {base.trim() || "Coleta"}
+                </Text>
+                <Text style={styles.cameraMetaMuted}>Lidos: {resumo.total}</Text>
+              </View>
+            </View>
           </View>
 
           {feedbackVisual ? renderFeedbackStrip("camera") : null}
 
           {!permission ? (
             <View style={[styles.cameraModalOverlay, { justifyContent: "center", alignItems: "center" }]}>
-              <Text style={styles.permissionText}>Carregando permissões da câmera...</Text>
+              <Text style={[styles.permissionText, { color: "#fff" }]}>
+                Carregando permissões da câmera...
+              </Text>
             </View>
           ) : !permission.granted ? (
-            <View style={[styles.cameraModalOverlay, { justifyContent: "center", alignItems: "center" }]}>
-              <Text style={styles.permissionText}>
+            <View
+              style={[
+                styles.cameraModalOverlay,
+                { justifyContent: "center", alignItems: "center", padding: 24 },
+              ]}
+            >
+              <Text style={[styles.permissionText, { color: "#fff" }]}>
                 Precisamos de acesso à câmera para escanear os códigos de coleta.
               </Text>
               <TouchableOpacity
@@ -3138,8 +3246,11 @@ export default function LeituraColetasScreen() {
               </TouchableOpacity>
 
               {podeManual ? (
-                <TouchableOpacity style={styles.scannerAction} onPress={() => setModoManual(true)}>
-                  <Text style={styles.scannerActionText}>Digitar código manualmente</Text>
+                <TouchableOpacity
+                  style={styles.linkManualWhite}
+                  onPress={() => setModoManual(true)}
+                >
+                  <Text style={styles.linkManualTextWhite}>Digitar código manualmente</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -3160,27 +3271,51 @@ export default function LeituraColetasScreen() {
                   ...StyleSheet.absoluteFillObject,
                   justifyContent: "center",
                   alignItems: "center",
+                  paddingBottom: opcoesCameraAbertas ? 200 : 120,
                 }}
                 pointerEvents="none"
               >
                 <ScanFrameOverlay wrapStyle={{}} />
               </View>
               <View style={styles.cameraFooter}>
-                <View style={styles.resumoRow}>
-                  <View style={[styles.resumoBadge, styles.resumoShopee]}>
-                    <Text style={styles.resumoNum}>{resumo.shopee}</Text>
-                    <Text style={styles.resumoLabel}>Shopee</Text>
+                <View style={styles.cameraContadorRow} pointerEvents="none">
+                  <View style={[styles.cameraContadorBadge, styles.badgeShopeeCam]}>
+                    <Text style={styles.cameraContadorNum}>{resumo.shopee}</Text>
+                    <Text style={styles.cameraContadorLabel}>Shopee</Text>
                   </View>
-                  <View style={[styles.resumoBadge, styles.resumoMl]}>
-                    <Text style={styles.resumoNum}>{resumo.mercado_livre}</Text>
-                    <Text style={styles.resumoLabel}>Mercado Livre</Text>
+                  <View style={[styles.cameraContadorBadge, styles.badgeMlCam]}>
+                    <Text style={[styles.cameraContadorNum, styles.badgeMlCamText]}>
+                      {resumo.mercado_livre}
+                    </Text>
+                    <Text style={[styles.cameraContadorLabel, styles.badgeMlCamText]}>ML</Text>
                   </View>
-                  <View style={[styles.resumoBadge, styles.resumoAvulso]}>
-                    <Text style={styles.resumoNum}>{resumo.avulso}</Text>
-                    <Text style={styles.resumoLabel}>Avulso</Text>
+                  <View style={[styles.cameraContadorBadge, styles.badgeAvulsoCam]}>
+                    <Text style={styles.cameraContadorNum}>{resumo.avulso}</Text>
+                    <Text style={styles.cameraContadorLabel}>Avulso</Text>
                   </View>
                 </View>
-
+                <View style={styles.cameraFooterBox} pointerEvents="none">
+                  <Text style={styles.cameraFooterLabel}>Última leitura</Text>
+                  {ultimaLeitura ? (
+                    <Text style={styles.cameraFooterCodigo} numberOfLines={1}>
+                      {ultimaLeitura.codigo}
+                      <Text style={styles.cameraFooterStatus}>
+                        {" · "}
+                        {ultimaLeitura.status === "enviado"
+                          ? "Registrado"
+                          : ultimaLeitura.status === "duplicado"
+                            ? "Duplicado"
+                            : ultimaLeitura.status === "erro"
+                              ? "Erro"
+                              : ultimaLeitura.status === "pendente"
+                                ? "Enviando"
+                                : ultimaLeitura.servico}
+                      </Text>
+                    </Text>
+                  ) : (
+                    <Text style={styles.cameraFooterStatus}>Aguardando primeiro código…</Text>
+                  )}
+                </View>
                 {modoRemocao.modoRemover ? (
                   <View
                     style={{
@@ -3188,7 +3323,6 @@ export default function LeituraColetasScreen() {
                       paddingVertical: 10,
                       paddingHorizontal: 12,
                       backgroundColor: "rgba(220,53,69,0.92)",
-                      marginBottom: 8,
                     }}
                   >
                     <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
@@ -3197,48 +3331,81 @@ export default function LeituraColetasScreen() {
                   </View>
                 ) : null}
                 <TouchableOpacity
-                  style={[
-                    styles.scannerAction,
-                    {
-                      backgroundColor: modoRemocao.modoRemover ? "#dc3545" : "rgba(220,53,69,0.85)",
-                      marginBottom: 8,
-                    },
-                  ]}
-                  onPress={() =>
-                    modoRemocao.modoRemover
-                      ? modoRemocao.sairModoRemover()
-                      : modoRemocao.entrarModoRemover()
-                  }
+                  style={[styles.btnRemoverLeitura, loading && { opacity: 0.7 }]}
+                  onPress={() => {
+                    if (modoRemocao.modoRemover) {
+                      modoRemocao.sairModoRemover();
+                      return;
+                    }
+                    setOpcoesCameraAbertas(false);
+                    modoRemocao.entrarModoRemover();
+                  }}
                   disabled={loading}
+                  accessibilityLabel={
+                    modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"
+                  }
+                  accessibilityRole="button"
                 >
-                  <Text style={styles.scannerActionText}>
+                  <Text style={styles.btnAvulsoGhostText}>
                     {modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.scannerAction, { marginBottom: 8 }]}
+                  style={styles.btnAvulsoGhost}
                   onPress={abrirLeituras}
                   disabled={loading}
+                  accessibilityLabel="Ver leituras gravadas"
                 >
-                  <Text style={styles.scannerActionText}>Ver leituras gravadas</Text>
+                  <Text style={styles.btnAvulsoGhostText}>
+                    Ver leituras ({resumo.total})
+                  </Text>
                 </TouchableOpacity>
-                {podeManual ? (
-                  <TouchableOpacity
-                    style={styles.scannerAction}
-                    onPress={() => setModoManual(true)}
-                    disabled={loading}
-                  >
-                    <Text style={styles.scannerActionText}>Digitar código manualmente</Text>
-                  </TouchableOpacity>
-                ) : null}
                 <TouchableOpacity
-                  style={[styles.btnPrimary, { marginTop: 10, backgroundColor: "#198754" }]}
-                  onPress={() => void handleFinalizarColeta()}
-                  disabled={loading || modoRemocao.modoRemover}
-                  accessibilityLabel="Finalizar coleta"
+                  style={styles.cameraMaisOpcoesToggle}
+                  onPress={() => setOpcoesCameraAbertas((v) => !v)}
+                  accessibilityLabel={
+                    opcoesCameraAbertas ? "Ocultar mais opções" : "Mostrar mais opções"
+                  }
+                  accessibilityRole="button"
                 >
-                  <Text style={styles.btnTextPrimary}>Finalizar</Text>
+                  <Text style={styles.cameraMaisOpcoesText}>
+                    {opcoesCameraAbertas ? "Menos opções" : "Mais opções"}
+                  </Text>
+                  <Ionicons
+                    name={opcoesCameraAbertas ? "chevron-up" : "chevron-down"}
+                    size={16}
+                    color="rgba(255,255,255,0.88)"
+                  />
                 </TouchableOpacity>
+                {opcoesCameraAbertas ? (
+                  <>
+                    {podeLancarAvulso ? (
+                      <TouchableOpacity
+                        style={[styles.btnAvulsoGhost, loading && { opacity: 0.7 }]}
+                        onPress={() => {
+                          void (async () => {
+                            setAvulsoDeferUpload(!(await isOnline()));
+                            setAvulsoModalVisible(true);
+                          })();
+                        }}
+                        disabled={loading || modoRemocao.modoRemover}
+                        accessibilityLabel="Lançar avulso"
+                      >
+                        <Text style={styles.btnAvulsoGhostText}>Lançar avulso</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {podeManual ? (
+                      <TouchableOpacity
+                        style={styles.linkManualWhite}
+                        onPress={() => setModoManual(true)}
+                        disabled={loading}
+                        accessibilityLabel="Digitar código manualmente"
+                      >
+                        <Text style={styles.linkManualTextWhite}>Digitar código manualmente</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </>
+                ) : null}
               </View>
             </>
           )}

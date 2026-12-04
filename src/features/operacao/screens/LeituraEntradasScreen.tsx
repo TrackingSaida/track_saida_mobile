@@ -148,6 +148,7 @@ export default function LeituraEntradasScreen() {
   const [resumoDia, setResumoDia] = useState<EntradaResumoDia>(RESUMO_DIA_VAZIO);
   const [resumoLoading, setResumoLoading] = useState(false);
   const [listaExpandida, setListaExpandida] = useState(false);
+  const [opcoesCameraAbertas, setOpcoesCameraAbertas] = useState(false);
   const [removendoId, setRemovendoId] = useState<number | null>(null);
   const scanLocked = useRef(false);
   const feedbackClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -317,14 +318,55 @@ export default function LeituraEntradasScreen() {
         },
         cameraFooterBox: {
           backgroundColor: "rgba(0,0,0,0.55)",
-          borderRadius: 12,
-          padding: 12,
+          borderRadius: 10,
+          paddingVertical: 8,
+          paddingHorizontal: 12,
           borderWidth: 1,
           borderColor: "rgba(255,255,255,0.15)",
+          marginBottom: 4,
         },
-        cameraFooterLabel: { fontSize: 11, color: "rgba(255,255,255,0.75)", marginBottom: 4 },
-        cameraFooterCodigo: { fontSize: 16, fontWeight: "700", color: "#fff" },
-        cameraFooterStatus: { fontSize: 13, color: "rgba(255,255,255,0.88)", marginTop: 4 },
+        cameraFooterLabel: { fontSize: 10, color: "rgba(255,255,255,0.7)", marginBottom: 2 },
+        cameraFooterCodigo: { fontSize: 14, fontWeight: "700", color: "#fff" },
+        cameraFooterStatus: { fontSize: 12, color: "rgba(255,255,255,0.88)" },
+        cameraContadorRow: {
+          flexDirection: "row",
+          justifyContent: "center",
+          alignItems: "center",
+          gap: 6,
+          marginBottom: 8,
+        },
+        cameraContadorBadge: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+          borderRadius: 999,
+          paddingVertical: 5,
+          paddingHorizontal: 10,
+        },
+        cameraContadorNum: { fontSize: 13, fontWeight: "800", color: "#fff" },
+        cameraContadorLabel: { fontSize: 11, fontWeight: "700", color: "rgba(255,255,255,0.92)" },
+        badgeShopeeCam: { backgroundColor: "rgba(238,77,45,0.85)" },
+        badgeMlCam: { backgroundColor: "rgba(255,230,0,0.9)" },
+        badgeAvulsoCam: { backgroundColor: "rgba(13,110,253,0.85)" },
+        badgeMlCamText: { color: "#1a1a2e" },
+        cameraMaisOpcoesToggle: {
+          paddingVertical: 8,
+          alignItems: "center",
+          flexDirection: "row",
+          justifyContent: "center",
+          gap: 4,
+        },
+        cameraMaisOpcoesText: {
+          fontSize: 14,
+          color: "rgba(255,255,255,0.88)",
+          fontWeight: "600",
+        },
+        btnRemoverLeitura: {
+          backgroundColor: "#dc3545",
+          paddingVertical: 13,
+          borderRadius: 12,
+          alignItems: "center",
+        },
         btnAvulsoFooter: {
           backgroundColor: colors.primary,
           paddingVertical: 14,
@@ -332,9 +374,18 @@ export default function LeituraEntradasScreen() {
           alignItems: "center",
         },
         btnAvulsoFooterText: { color: colors.primaryContrast, fontSize: 16, fontWeight: "600" },
+        btnAvulsoGhost: {
+          backgroundColor: "transparent",
+          borderWidth: 1,
+          borderColor: "rgba(255,255,255,0.45)",
+          paddingVertical: 11,
+          borderRadius: 12,
+          alignItems: "center",
+        },
+        btnAvulsoGhostText: { color: "#fff", fontSize: 14, fontWeight: "600" },
         btnDisabled: { opacity: 0.7 },
-        linkManualWhite: { paddingVertical: 10, alignItems: "center" },
-        linkManualTextWhite: { fontSize: 15, color: "rgba(255,255,255,0.95)" },
+        linkManualWhite: { paddingVertical: 8, alignItems: "center" },
+        linkManualTextWhite: { fontSize: 14, color: "rgba(255,255,255,0.92)" },
         cameraFeedbackAbs: {
           position: "absolute",
           top: insets.top + 72,
@@ -911,28 +962,6 @@ export default function LeituraEntradasScreen() {
 
             {renderFeedbackStrip("camera")}
 
-            {modoRemocao.modoRemover ? (
-              <View
-                style={{
-                  marginHorizontal: 16,
-                  marginBottom: 8,
-                  borderRadius: 10,
-                  paddingVertical: 10,
-                  paddingHorizontal: 12,
-                  backgroundColor: "rgba(220,53,69,0.92)",
-                }}
-              >
-                <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
-                  {modoRemocao.faixa?.texto || "Aponte para o código a remover"}
-                </Text>
-                <TouchableOpacity onPress={modoRemocao.sairModoRemover} style={{ marginTop: 8 }}>
-                  <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>
-                    Voltar a registrar
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : null}
-
             {!permission?.granted ? (
               <View
                 style={[
@@ -987,7 +1016,7 @@ export default function LeituraEntradasScreen() {
                     ...StyleSheet.absoluteFillObject,
                     justifyContent: "center",
                     alignItems: "center",
-                    paddingBottom: 160,
+                    paddingBottom: opcoesCameraAbertas || listaExpandida ? 200 : 120,
                   }}
                   pointerEvents="none"
                 >
@@ -999,35 +1028,66 @@ export default function LeituraEntradasScreen() {
                   </View>
                 ) : null}
                 <View style={styles.cameraFooter}>
+                  <View style={styles.cameraContadorRow} pointerEvents="none">
+                    <View style={[styles.cameraContadorBadge, styles.badgeShopeeCam]}>
+                      <Text style={styles.cameraContadorNum}>{resumoDia.sum_shopee}</Text>
+                      <Text style={styles.cameraContadorLabel}>Shopee</Text>
+                    </View>
+                    <View style={[styles.cameraContadorBadge, styles.badgeMlCam]}>
+                      <Text style={[styles.cameraContadorNum, styles.badgeMlCamText]}>
+                        {resumoDia.sum_mercado}
+                      </Text>
+                      <Text style={[styles.cameraContadorLabel, styles.badgeMlCamText]}>ML</Text>
+                    </View>
+                    <View style={[styles.cameraContadorBadge, styles.badgeAvulsoCam]}>
+                      <Text style={styles.cameraContadorNum}>{resumoDia.sum_avulso}</Text>
+                      <Text style={styles.cameraContadorLabel}>Avulso</Text>
+                    </View>
+                  </View>
                   <View style={styles.cameraFooterBox} pointerEvents="none">
                     <Text style={styles.cameraFooterLabel}>Última leitura</Text>
                     {ultimaLeitura ? (
-                      <>
-                        <Text style={styles.cameraFooterCodigo}>{ultimaLeitura.codigo}</Text>
+                      <Text style={styles.cameraFooterCodigo} numberOfLines={1}>
+                        {ultimaLeitura.codigo}
                         <Text style={styles.cameraFooterStatus}>
+                          {" · "}
                           {labelStatusUi(ultimaLeitura.status)}
                           {ultimaLeitura.servico ? ` · ${ultimaLeitura.servico}` : ""}
                         </Text>
-                      </>
+                      </Text>
                     ) : (
                       <Text style={styles.cameraFooterStatus}>Aguardando primeiro código…</Text>
                     )}
                   </View>
+                  {modoRemocao.modoRemover ? (
+                    <View
+                      style={{
+                        borderRadius: 10,
+                        paddingVertical: 10,
+                        paddingHorizontal: 12,
+                        backgroundColor: "rgba(220,53,69,0.92)",
+                      }}
+                    >
+                      <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
+                        {modoRemocao.faixa?.texto || "Aponte para o código a remover"}
+                      </Text>
+                    </View>
+                  ) : null}
                   <TouchableOpacity
-                    style={[
-                      styles.btnAvulsoFooter,
-                      {
-                        backgroundColor: modoRemocao.modoRemover ? "#dc3545" : "rgba(220,53,69,0.85)",
-                        marginBottom: 8,
-                      },
-                      (loading || cameraBusy) && styles.btnDisabled,
-                    ]}
-                    onPress={() =>
-                      modoRemocao.modoRemover
-                        ? modoRemocao.sairModoRemover()
-                        : modoRemocao.entrarModoRemover()
-                    }
+                    style={[styles.btnRemoverLeitura, (loading || cameraBusy) && styles.btnDisabled]}
+                    onPress={() => {
+                      if (modoRemocao.modoRemover) {
+                        modoRemocao.sairModoRemover();
+                        return;
+                      }
+                      setOpcoesCameraAbertas(false);
+                      modoRemocao.entrarModoRemover();
+                    }}
                     disabled={loading || cameraBusy}
+                    accessibilityLabel={
+                      modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"
+                    }
+                    accessibilityRole="button"
                   >
                     <Text style={styles.btnAvulsoFooterText}>
                       {modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"}
@@ -1035,10 +1095,18 @@ export default function LeituraEntradasScreen() {
                   </TouchableOpacity>
                   {leituras.some((l) => l.status === "sucesso" && l.id_saida) ? (
                     <TouchableOpacity
-                      style={[styles.btnAvulsoFooter, { backgroundColor: "rgba(0,0,0,0.55)", marginBottom: 8 }]}
-                      onPress={() => setListaExpandida((v) => !v)}
+                      style={styles.btnAvulsoGhost}
+                      onPress={() => {
+                        setListaExpandida((v) => !v);
+                        if (!listaExpandida) setOpcoesCameraAbertas(false);
+                      }}
+                      accessibilityLabel={
+                        listaExpandida
+                          ? "Ocultar lista"
+                          : `Ver lista com ${leituras.filter((l) => l.status === "sucesso").length} itens`
+                      }
                     >
-                      <Text style={styles.btnAvulsoFooterText}>
+                      <Text style={styles.btnAvulsoGhostText}>
                         {listaExpandida
                           ? "Ocultar lista"
                           : `Ver lista (${leituras.filter((l) => l.status === "sucesso").length})`}
@@ -1046,7 +1114,7 @@ export default function LeituraEntradasScreen() {
                     </TouchableOpacity>
                   ) : null}
                   {listaExpandida ? (
-                    <ScrollView style={{ maxHeight: 160, marginBottom: 8 }}>
+                    <ScrollView style={{ maxHeight: 140 }}>
                       {leituras
                         .filter((l) => l.status === "sucesso" && l.id_saida)
                         .slice()
@@ -1087,24 +1155,49 @@ export default function LeituraEntradasScreen() {
                         ))}
                     </ScrollView>
                   ) : null}
-                  {podeAvulso ? (
-                    <TouchableOpacity
-                      style={[styles.btnAvulsoFooter, (loading || cameraBusy) && styles.btnDisabled]}
-                      onPress={() => setAvulsoModalVisible(true)}
-                      disabled={loading || cameraBusy || modoRemocao.modoRemover}
-                      accessibilityLabel="Lançar Avulso"
-                    >
-                      <Text style={styles.btnAvulsoFooterText}>Lançar Avulso</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {podeManual ? (
-                    <TouchableOpacity
-                      style={styles.linkManualWhite}
-                      onPress={() => setModoManual(true)}
-                      disabled={loading || cameraBusy}
-                    >
-                      <Text style={styles.linkManualTextWhite}>Digitar código manualmente</Text>
-                    </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.cameraMaisOpcoesToggle}
+                    onPress={() => {
+                      setOpcoesCameraAbertas((v) => !v);
+                      if (!opcoesCameraAbertas) setListaExpandida(false);
+                    }}
+                    accessibilityLabel={
+                      opcoesCameraAbertas ? "Ocultar mais opções" : "Mostrar mais opções"
+                    }
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.cameraMaisOpcoesText}>
+                      {opcoesCameraAbertas ? "Menos opções" : "Mais opções"}
+                    </Text>
+                    <Ionicons
+                      name={opcoesCameraAbertas ? "chevron-up" : "chevron-down"}
+                      size={16}
+                      color="rgba(255,255,255,0.88)"
+                    />
+                  </TouchableOpacity>
+                  {opcoesCameraAbertas ? (
+                    <>
+                      {podeAvulso ? (
+                        <TouchableOpacity
+                          style={[styles.btnAvulsoGhost, (loading || cameraBusy) && styles.btnDisabled]}
+                          onPress={() => setAvulsoModalVisible(true)}
+                          disabled={loading || cameraBusy || modoRemocao.modoRemover}
+                          accessibilityLabel="Lançar Avulso"
+                        >
+                          <Text style={styles.btnAvulsoGhostText}>Lançar Avulso</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {podeManual ? (
+                        <TouchableOpacity
+                          style={styles.linkManualWhite}
+                          onPress={() => setModoManual(true)}
+                          disabled={loading || cameraBusy}
+                          accessibilityLabel="Digitar código manualmente"
+                        >
+                          <Text style={styles.linkManualTextWhite}>Digitar código manualmente</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </>
                   ) : null}
                 </View>
               </>
