@@ -31,6 +31,7 @@ import {
   mensagemErroRemocao,
   removerLeituraPorCodigo,
 } from "../leiturasRemocaoApi";
+import { classifyCodigoParaOperacao } from "../parseCodigoQr";
 import { hojeOperacaoLocal } from "../utils/coletaSituacaoUi";
 import type { ColetasFluxoParamList } from "../../../navigation/staffStackTypes";
 import { playSound } from "../../../utils/sound";
@@ -253,6 +254,10 @@ export default function LeiturasColetaScreen() {
         const result = await removerLeituraColeta(item.id_saida);
         playSound("success");
         aplicarTotaisNaVolta(result.totais);
+        Alert.alert(
+          "Leitura removida",
+          `Leitura removida com sucesso.\n${result.codigo || item.codigo}`
+        );
       } catch (error) {
         setItens((prev) => {
           if (prev.some((x) => x.id_saida === snapshot.id_saida)) return prev;
@@ -294,8 +299,18 @@ export default function LeiturasColetaScreen() {
 
   const confirmarRemoverPorCodigo = useCallback(
     (codigoRaw: string) => {
-      const codigo = String(codigoRaw || "").trim();
-      if (!codigo || scanBusy) return;
+      const raw = String(codigoRaw || "").trim();
+      if (!raw || scanBusy) return;
+      const classified = classifyCodigoParaOperacao(raw);
+      if (!classified.ok || !classified.codigo) {
+        scanLocked.current = false;
+        Alert.alert(
+          "Código não reconhecido",
+          !classified.ok ? classified.motivo : "Informe um código válido da etiqueta."
+        );
+        return;
+      }
+      const codigo = classified.codigo;
       Alert.alert(
         "Remover leitura",
         `Remover o código ${codigo}? Esta ação atualiza os totais da coleta.`,
@@ -335,6 +350,10 @@ export default function LeiturasColetaScreen() {
                     void carregar({ reset: true });
                   }
                   setScannerVisible(false);
+                  Alert.alert(
+                    "Leitura removida",
+                    `Leitura removida com sucesso.\n${result.codigo || codigo}`
+                  );
                 } catch (error) {
                   playSound("error");
                   Alert.alert("Não foi possível remover", mensagemErroRemocao(error));

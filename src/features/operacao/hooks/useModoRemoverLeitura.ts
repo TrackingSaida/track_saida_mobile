@@ -6,6 +6,7 @@ import {
   removerLeituraPorCodigo,
   RemoverLeituraResult,
 } from "../leiturasRemocaoApi";
+import { classifyCodigoParaOperacao } from "../parseCodigoQr";
 
 type Ctx = {
   fluxo: FluxoRemocaoLeitura;
@@ -46,8 +47,20 @@ export function useModoRemoverLeitura(ctx: Ctx, options: Options) {
 
   const processarCodigoRemocao = useCallback(
     async (rawCodigo: string, origem: "camera" | "manual" = "camera") => {
-      const codigo = String(rawCodigo || "").trim();
-      if (!codigo || busy) return;
+      const raw = String(rawCodigo || "").trim();
+      if (!raw || busy) return;
+
+      const classified = classifyCodigoParaOperacao(raw);
+      if (!classified.ok || !classified.codigo) {
+        const motivo = !classified.ok ? classified.motivo : "Código inválido.";
+        setFaixa({ tipo: "erro", texto: motivo });
+        optionsRef.current.playErr?.();
+        if (origem === "manual") {
+          Alert.alert("Código não reconhecido", motivo);
+        }
+        return;
+      }
+      const codigo = classified.codigo;
 
       const now = Date.now();
       if (
@@ -80,9 +93,10 @@ export function useModoRemoverLeitura(ctx: Ctx, options: Options) {
             motoboyId: c.motoboyId,
           });
           removidOsRef.current.add(key);
+          const codigoOk = result.codigo || codigo;
           setFaixa({
             tipo: "ok",
-            texto: `Leitura removida · ${result.codigo || codigo}`,
+            texto: `Leitura removida com sucesso · ${codigoOk}`,
           });
           optionsRef.current.playOk?.();
           optionsRef.current.onRemovido(result);

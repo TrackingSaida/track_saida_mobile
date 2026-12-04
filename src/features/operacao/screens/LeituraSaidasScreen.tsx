@@ -59,6 +59,7 @@ import { classifyCodigoParaOperacao, inferServicoSaida } from "../parseCodigoQr"
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
 import AvulsoSelecionarModal from "../components/AvulsoSelecionarModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
+import ServicoCanalBadge from "../components/ServicoCanalBadge";
 import { prepareLeiturasSessaoLista } from "../leiturasSessaoListaStore";
 import {
   staffSessionTemPendenciaConfirmacao,
@@ -76,6 +77,7 @@ type SessaoServidorLeitura = {
   versao: number | null;
   total: number;
   status: string | null;
+  saidaIds: number[];
   carregando: boolean;
   erro: string | null;
 };
@@ -85,6 +87,7 @@ const SESSAO_SERVIDOR_VAZIA: SessaoServidorLeitura = {
   versao: null,
   total: 0,
   status: null,
+  saidaIds: [],
   carregando: false,
   erro: null,
 };
@@ -130,6 +133,8 @@ interface LeituraSaidaItem {
   /** Rótulo amigável (avulso); se ausente, a UI usa `codigo`. */
   codigoExibicao?: string | null;
   servico?: string | null;
+  /** Motivo amigável (erros da sessão). */
+  motivo?: string | null;
   entregador: string;
   /** Motoboy para o qual a leitura foi contada (igual à web: duplicidade por entregador+código). */
   motoboyId: number;
@@ -1004,7 +1009,7 @@ export default function LeituraSaidasScreen() {
   const pendenciaConfirmacao =
     conferenciaHabilitada &&
     !sessaoConfirmada &&
-    (fluxoSessaoAtivo ? sessaoAbertaNoServidor : totalValidas > 0);
+    (fluxoSessaoAtivo ? sessaoAbertaNoServidor || totalValidas > 0 : totalValidas > 0);
 
   const ultimaLeituraLive = useMemo(
     () => (leiturasDoMotoboy.length ? leiturasDoMotoboy[leiturasDoMotoboy.length - 1] : undefined),
@@ -1036,12 +1041,16 @@ export default function LeituraSaidasScreen() {
   const leiturasRemoviveis = useMemo(
     () =>
       leiturasDoMotoboy.filter(
-        (l) => l.id_saida && (l.status === "sucesso" || l.status === "alterado")
+        (l) =>
+          Number(l.id_saida) > 0 && (l.status === "sucesso" || l.status === "alterado")
       ),
     [leiturasDoMotoboy]
   );
 
-  const totalLeiturasRemoviveis = leiturasRemoviveis.length;
+  const totalLeiturasRemoviveis =
+    leiturasRemoviveis.length > 0
+      ? leiturasRemoviveis.length
+      : Math.max(0, Number(sessaoServidor.total) || 0);
 
   const confirmadoAtual: ConfirmadoMotoboyResumo | null =
     motoboyId != null ? confirmadoPorMotoboy[motoboyId] ?? null : null;
@@ -1199,17 +1208,31 @@ export default function LeituraSaidasScreen() {
       cameraPausadaPorLeituras.current = true;
       setCameraAtiva(false);
     }
+    const itemsLocais = leiturasRemoviveis.map((l) => ({
+      id_saida: l.id_saida!,
+      codigo: textoCodigoLeitura(l),
+      servico: l.servico,
+      statusLabel: labelResumoStatus(l.status),
+    }));
+    const items =
+      itemsLocais.length > 0
+        ? itemsLocais
+        : sessaoServidor.saidaIds.map((id) => ({
+            id_saida: id,
+            codigo: `#${id}`,
+            servico: null as string | null,
+            statusLabel: "Sucesso",
+          }));
+    if (items.length === 0) {
+      Alert.alert("Leituras", "Nenhuma leitura removível nesta sessão.");
+      return;
+    }
     prepareLeiturasSessaoLista(
       {
         fluxo: "saida",
         titulo: "Leituras",
         subtitulo: `${motoboyNome || "Motoboy"} · sessão`,
-        items: leiturasRemoviveis.map((l) => ({
-          id_saida: l.id_saida!,
-          codigo: textoCodigoLeitura(l),
-          servico: l.servico,
-          statusLabel: labelResumoStatus(l.status),
-        })),
+        items,
         motoboyId: motoboyId ?? undefined,
       },
       {
@@ -1239,6 +1262,7 @@ export default function LeituraSaidasScreen() {
   }, [
     cameraAtiva,
     leiturasRemoviveis,
+    sessaoServidor.saidaIds,
     motoboyId,
     motoboyNome,
     navigation,
@@ -1267,16 +1291,25 @@ export default function LeituraSaidasScreen() {
       useStaffScanSessionStore.getState().setSessaoId(null, null);
       return null;
     }
+    const saidaIds = Array.isArray(sessao.saida_ids)
+      ? sessao.saida_ids.map((id) => Number(id)).filter((id) => id > 0)
+      : [];
     const proxima: SessaoServidorLeitura = {
       id: Number(sessao.sessao_id),
       versao: sessao.versao ?? null,
-      total: Number(sessao.sessao_total ?? 0),
+      total: Number(sessao.sessao_total ?? saidaIds.length ?? 0),
       status: sessao.sessao_status,
+      saidaIds,
       carregando: false,
       erro: null,
     };
     setSessaoServidor(proxima);
-    useStaffScanSessionStore.getState().setSessaoId(proxima.id, proxima.versao);
+    const store = useStaffScanSessionStore.getState();
+    store.setSessaoId(proxima.id, proxima.versao);
+    // Sessão aberta no servidor: Finalizar precisa voltar a ficar disponível.
+    store.clearConfirmada();
+    // Não associa id_saida por ordem (risco de remoção do pacote errado).
+    // id_saida vem de /saidas/ler (unwrap corrigido) ou da lista fallback por saidaIds.
     return proxima;
   }, []);
 
@@ -1473,8 +1506,22 @@ export default function LeituraSaidasScreen() {
     (status: StatusLeituraSaida) => {
       const live = totalValidas > 0 || totalErros > 0;
       const fonte = live ? leiturasDoMotoboy : sessaoFinalizadaSnap?.itens ?? [];
-      const codigos = uniqueCodigosLeitura(fonte.filter((item) => item.status === status));
+      const itensStatus = fonte.filter((item) => item.status === status);
+      const codigos = uniqueCodigosLeitura(itensStatus);
       if (codigos.length === 0) return;
+      const seen = new Set<string>();
+      const itensSessao = itensStatus
+        .map((item) => {
+          const codigo = String(item.codigo || "").trim().toUpperCase();
+          if (!codigo || seen.has(codigo)) return null;
+          seen.add(codigo);
+          return {
+            codigo,
+            servico: item.servico ?? null,
+            motivo: item.motivo ?? null,
+          };
+        })
+        .filter(Boolean);
       const tabNav = navigation.getParent() as
         | { navigate: (name: string, params?: Record<string, unknown>) => void }
         | undefined;
@@ -1482,6 +1529,7 @@ export default function LeituraSaidasScreen() {
         screen: "ConsultaCodigos",
         params: {
           codigos,
+          itensSessao,
           origemSessao: labelConsultaSessao(status),
         },
       });
@@ -1586,15 +1634,18 @@ export default function LeituraSaidasScreen() {
         if (res.sessao_id != null) {
           const idSessao = Number(res.sessao_id);
           const versaoSessao = res.sessao_versao ?? null;
-          setSessaoServidor({
+          setSessaoServidor((atual) => ({
             id: idSessao,
             versao: versaoSessao,
             total: Number(res.sessao_total ?? 0),
             status: res.sessao_status || "ABERTA",
+            saidaIds: atual.saidaIds,
             carregando: false,
             erro: null,
-          });
-          useStaffScanSessionStore.getState().setSessaoId(idSessao, versaoSessao);
+          }));
+          const store = useStaffScanSessionStore.getState();
+          store.setSessaoId(idSessao, versaoSessao);
+          store.clearConfirmada();
         }
 
         const inferido = inferServicoSaida(c);
@@ -1620,6 +1671,7 @@ export default function LeituraSaidasScreen() {
         }
 
         const statusBackend = res?.status ?? "Saiu para entrega";
+        const idSaidaNum = Number(res.id_saida);
         const item: LeituraSaidaItem = {
           codigo: c,
           codigoExibicao: codigoExibicaoOpt,
@@ -1627,7 +1679,7 @@ export default function LeituraSaidasScreen() {
           entregador: motoboyNome,
           motoboyId,
           status: statusBackend === "Não Coletado" ? "nao_coletado" : "sucesso",
-          id_saida: res.id_saida,
+          id_saida: idSaidaNum > 0 ? idSaidaNum : undefined,
         };
 
         setLeituras((prev) => [...prev, item]);
@@ -1720,14 +1772,38 @@ export default function LeituraSaidasScreen() {
         }
 
         if (status === 422 && code === "ENTRADA_OBRIGATORIA") {
+          const motivoEntrada = "Este pacote ainda não teve entrada na base.";
+          setLeituras((prev) => [
+            ...prev,
+            {
+              codigo: c,
+              servico: cls.servico,
+              motivo: motivoEntrada,
+              entregador: motoboyNome,
+              motoboyId,
+              status: "erro",
+            },
+          ]);
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          pushFeedback("erro", "Este pacote ainda não teve entrada na base.", c);
+          pushFeedback("erro", motivoEntrada, c);
         } else if (status === 422 && code === "NAO_COLETADO") {
           if (bloquearSaidaSemColeta) {
+            const motivoBloqueio = "Código não coletado. Saída sem coleta bloqueada.";
+            setLeituras((prev) => [
+              ...prev,
+              {
+                codigo: c,
+                servico: cls.servico,
+                motivo: motivoBloqueio,
+                entregador: motoboyNome,
+                motoboyId,
+                status: "erro",
+              },
+            ]);
             playSound("error");
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-            pushFeedback("erro", "Código não coletado. Saída sem coleta bloqueada.", c);
+            pushFeedback("erro", motivoBloqueio, c);
             return;
           }
           playSound("warn");
@@ -1784,17 +1860,37 @@ export default function LeituraSaidasScreen() {
           );
         } else if (status === 422 && code === "STATUS_FINALIZADO") {
           const statusAtual = String(body?.status_atual ?? "FINALIZADO");
-          playSound("warn");
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          pushFeedback("erro", `Pedido bloqueado: status ${statusAtual}.`, c);
-        } else {
+          const motivoFinalizado = `Pedido bloqueado: status ${statusAtual}.`;
           setLeituras((prev) => [
             ...prev,
-            { codigo: c, servico: null, entregador: motoboyNome, motoboyId, status: "erro" },
+            {
+              codigo: c,
+              servico: cls.servico,
+              motivo: motivoFinalizado,
+              entregador: motoboyNome,
+              motoboyId,
+              status: "erro",
+            },
+          ]);
+          playSound("warn");
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+          pushFeedback("erro", motivoFinalizado, c);
+        } else {
+          const motivoErro = formatApiError(err, "Erro ao registrar");
+          setLeituras((prev) => [
+            ...prev,
+            {
+              codigo: c,
+              servico: cls.servico,
+              motivo: motivoErro,
+              entregador: motoboyNome,
+              motoboyId,
+              status: "erro",
+            },
           ]);
           playSound("error");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          pushFeedback("erro", formatApiError(err, "Erro ao registrar"), c);
+          pushFeedback("erro", motivoErro, c);
         }
       } finally {
         setLoading(false);
@@ -2186,11 +2282,13 @@ export default function LeituraSaidasScreen() {
               ).map(([nome, qtd]) => {
                 const cv = coresBadgeServicoLabel(nome);
                 return (
-                  <View key={nome} style={[styles.servicoBadge, { backgroundColor: cv.bg }]}>
-                    <Text style={[styles.servicoBadgeText, { color: cv.fg }]}>
-                      {nome}: {qtd}
-                    </Text>
-                  </View>
+                  <ServicoCanalBadge
+                    key={nome}
+                    servico={nome === "ML" ? "Mercado Livre" : nome}
+                    quantidade={qtd}
+                    bg={cv.bg}
+                    fg={cv.fg}
+                  />
                 );
               })}
             </View>
@@ -2274,11 +2372,13 @@ export default function LeituraSaidasScreen() {
               ).map(([nome, qtd]) => {
                 const cv = coresBadgeServicoLabel(nome);
                 return (
-                  <View key={nome} style={[styles.servicoBadge, { backgroundColor: cv.bg }]}>
-                    <Text style={[styles.servicoBadgeText, { color: cv.fg }]}>
-                      {nome}: {qtd}
-                    </Text>
-                  </View>
+                  <ServicoCanalBadge
+                    key={nome}
+                    servico={nome === "ML" ? "Mercado Livre" : nome}
+                    quantidade={qtd}
+                    bg={cv.bg}
+                    fg={cv.fg}
+                  />
                 );
               })}
             </View>

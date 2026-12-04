@@ -24,6 +24,7 @@ interface StaffScanSessionState {
     leituras: StaffLeituraSessionItem[];
   }) => void;
   markConfirmada: () => void;
+  clearConfirmada: () => void;
   setSessaoId: (id: number | null, versao?: number | null) => void;
   /** Após confirmar: zera leituras e mantém motoboy. */
   archivarAposConfirmar: () => void;
@@ -88,6 +89,7 @@ export const useStaffScanSessionStore = create<StaffScanSessionState>((set, get)
     }),
 
   markConfirmada: () => set({ confirmada: true }),
+  clearConfirmada: () => set({ confirmada: false }),
   setSessaoId: (id, versao) =>
     set({
       sessaoId: id,
