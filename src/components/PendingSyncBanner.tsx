@@ -15,6 +15,7 @@ import {
   processOutboxQueue,
   retryAllFailedOutboxActions,
 } from "../services/outbox/syncEngine";
+import { isColetaOutboxKind, isColetaVolumeOutboxKind } from "../services/outbox/types";
 
 export default function PendingSyncBanner() {
   const insets = useSafeAreaInsets();
@@ -60,13 +61,16 @@ export default function PendingSyncBanner() {
 
   const failed = actions.filter((a) => a.state === "failed");
   const hasFailed = failed.length > 0;
-  const errorText = lastSyncError || failed[0]?.lastError || null;
+  const failedVolume = failed.find((a) => isColetaVolumeOutboxKind(a.kind));
+  const errorText =
+    failedVolume?.lastError ||
+    lastSyncError ||
+    failed[0]?.lastError ||
+    null;
   const coletaPending = actions.filter(
     (a) =>
       (a.state === "pending" || a.state === "failed" || a.state === "syncing") &&
-      (a.kind === "coleta_leitura" ||
-        a.kind === "coleta_avulso" ||
-        a.kind === "coleta_finalizar")
+      isColetaOutboxKind(a.kind)
   ).length;
   const entregaPending = pendingCount - coletaPending;
   const pendingLabel = (() => {
@@ -101,12 +105,7 @@ export default function PendingSyncBanner() {
 
   const confirmDiscardFailed = () => {
     const count = failed.length;
-    const hasColetaFailed = failed.some(
-      (a) =>
-        a.kind === "coleta_leitura" ||
-        a.kind === "coleta_avulso" ||
-        a.kind === "coleta_finalizar"
-    );
+    const hasColetaFailed = failed.some((a) => isColetaOutboxKind(a.kind));
     Alert.alert(
       "Descartar envio com erro?",
       count === 1

@@ -32,6 +32,7 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env.eas-simulator
 
 # signing / EAS credentials (nunca commitar)
 credentials.json

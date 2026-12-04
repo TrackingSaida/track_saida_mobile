@@ -6,7 +6,22 @@ export type OutboxActionKind =
   | "devolucao"
   | "coleta_leitura"
   | "coleta_avulso"
+  | "coleta_quantidades"
   | "coleta_finalizar";
+
+export type ColetaQuantidadesPayload = {
+  shopee: number;
+  mercado_livre: number;
+  avulso: number;
+  sem_volume: boolean;
+  acrescentar?: boolean;
+  g_categorias?: Array<{
+    categoria_g_id: number;
+    shopee: number;
+    ml: number;
+    avulso: number;
+  }>;
+};
 
 export type OutboxPhotoEntry = {
   localUri: string;
@@ -54,6 +69,8 @@ export type OutboxDeliveryAction = {
   avulsoIdentificacao?: string | null;
   avulsoQuantidade?: number;
   avulsoCampos?: Record<string, string>;
+  /** Informar quantidades (coleta manual) offline */
+  quantidades?: ColetaQuantidadesPayload;
 };
 
 export type OutboxManifest = {
@@ -76,6 +93,16 @@ export function isColetaOutboxKind(kind: OutboxActionKind): boolean {
   return (
     kind === "coleta_leitura" ||
     kind === "coleta_avulso" ||
+    kind === "coleta_quantidades" ||
     kind === "coleta_finalizar"
+  );
+}
+
+/** Ações que registram volume antes do finalizar. */
+export function isColetaVolumeOutboxKind(kind: OutboxActionKind): boolean {
+  return (
+    kind === "coleta_leitura" ||
+    kind === "coleta_avulso" ||
+    kind === "coleta_quantidades"
   );
 }

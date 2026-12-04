@@ -9,7 +9,9 @@ import {
   createActionId,
   createClientActionId,
   createPhotoId,
+  isColetaVolumeOutboxKind,
   type ColetaLeituraItemPayload,
+  type ColetaQuantidadesPayload,
   type OutboxDeliveryAction,
 } from "./types";
 import { processOutboxQueue } from "./syncEngine";
@@ -163,6 +165,118 @@ export async function enqueueColetaAvulso(params: {
   );
   void processOutboxQueue();
   return { queued: true, actionId, clientActionId };
+}
+
+/**
+ * Coleta manual por quantidades (online ou offline): sempre enqueue.
+ */
+export async function enqueueColetaQuantidades(params: {
+  baseId: number;
+  baseNome: string;
+  dataOperacao: string;
+  quantidades: ColetaQuantidadesPayload;
+  clientActionId?: string;
+}): Promise<EnqueueColetaResult> {
+  const q = params.quantidades;
+  const shopee = Math.max(0, Math.floor(Number(q.shopee) || 0));
+  const mercado_livre = Math.max(0, Math.floor(Number(q.mercado_livre) || 0));
+  const avulso = Math.max(0, Math.floor(Number(q.avulso) || 0));
+  const semVolume = Boolean(q.sem_volume);
+  const acrescentar = Boolean(q.acrescentar);
+  if (!semVolume && shopee + mercado_livre + avulso <= 0) {
+    throw new Error("Informe ao menos uma quantidade.");
+  }
+
+  const clientActionId = params.clientActionId || createClientActionId();
+  const actionId = createActionId();
+  const action: OutboxDeliveryAction = {
+    actionId,
+    clientActionId,
+    kind: "coleta_quantidades",
+    idSaidas: [],
+    createdAt: Date.now(),
+    attempts: 0,
+    state: "pending",
+    photos: [],
+    fotoObrigatoria: false,
+    baseId: params.baseId,
+    baseNome: params.baseNome,
+    dataOperacao: params.dataOperacao,
+    quantidades: {
+      shopee,
+      mercado_livre,
+      avulso,
+      sem_volume: semVolume,
+      ...(acrescentar ? { acrescentar: true } : {}),
+      ...(q.g_categorias?.length ? { g_categorias: q.g_categorias } : {}),
+    },
+  };
+  await persistAction(action);
+
+  const snap = useColetaDaySnapshotStore.getState().snapshot;
+  const prev = snap?.estadoPorBaseId[params.baseId] || emptyBaseLocalState();
+  let totais = { ...prev.totaisLocais };
+  if (semVolume) {
+    totais = { total: 0, shopee: 0, mercado_livre: 0, avulso: 0 };
+  } else if (acrescentar) {
+    totais = {
+      shopee: totais.shopee + shopee,
+      mercado_livre: totais.mercado_livre + mercado_livre,
+      avulso: totais.avulso + avulso,
+      total: 0,
+    };
+    totais.total = totais.shopee + totais.mercado_livre + totais.avulso;
+  } else {
+    totais = {
+      shopee,
+      mercado_livre,
+      avulso,
+      total: shopee + mercado_livre + avulso,
+    };
+  }
+  await useColetaDaySnapshotStore.getState().patchEstadoBase(params.baseId, {
+    totaisLocais: totais,
+    finalizadaLocal: false,
+    modoFinalizar: undefined,
+    idExecucao: prev.idExecucao,
+  });
+
+  await useOutboxStore.getState().refresh();
+  console.info(
+    `[audit_coleta] outbox_enqueued kind=coleta_quantidades actionId=${actionId} baseId=${params.baseId} total=${totais.total} sem_volume=${semVolume}`
+  );
+  void processOutboxQueue();
+  return { queued: true, actionId, clientActionId };
+}
+
+/** Há volume de coleta ainda não sincronizado (ou com erro) nesta base. */
+export function baseTemVolumeColetaPendente(baseId: number): boolean {
+  const actions = useOutboxStore.getState().actions;
+  return actions.some(
+    (a) =>
+      a.baseId === baseId &&
+      isColetaVolumeOutboxKind(a.kind) &&
+      (a.state === "pending" || a.state === "syncing" || a.state === "failed")
+  );
+}
+
+export function mensagemErroVolumeColetaPendente(baseId: number): string | null {
+  const actions = useOutboxStore.getState().actions;
+  const volume = actions.filter(
+    (a) => a.baseId === baseId && isColetaVolumeOutboxKind(a.kind)
+  );
+  const failed = volume.filter((a) => a.state === "failed");
+  const pending = volume.filter((a) => a.state === "pending" || a.state === "syncing");
+  if (failed.length > 0) {
+    return (
+      failed[0]?.lastError ||
+      "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar."
+    );
+  }
+  if (pending.length > 0) {
+    return "Há pacotes aguardando sincronização nesta base. Aguarde o envio antes de finalizar, ou toque em Sincronizar.";
+  }
+  return null;
 }
 
 export async function enqueueColetaFinalizar(params: {
