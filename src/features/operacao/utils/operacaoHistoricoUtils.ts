@@ -33,6 +33,7 @@ export type EventoHistoricoKey =
   | "entrada_base"
   | "saida_conferida"
   | "saida_reconferida"
+  | "leitura_removida"
   | "unknown";
 
 const LABELS: Partial<Record<EventoHistoricoKey, string>> = {
@@ -63,6 +64,7 @@ const LABELS: Partial<Record<EventoHistoricoKey, string>> = {
   nova_saida_mesmo_entregador: "Nova saída confirmada",
   desatribuido: "Pacote desatribuído",
   removido_sem_inicio: "Removido antes de iniciar rota",
+  leitura_removida: "Removeu leitura",
   endereco_atualizado: "Endereço atualizado",
   rota_criada: "Inserido na rota",
   rota_recalculada: "Rota recalculada",
@@ -96,6 +98,9 @@ const RED_KEYS = new Set<EventoHistoricoKey>([
   "ausente_lote",
   "cancelado",
   "devolucao",
+  "leitura_removida",
+  "desatribuido",
+  "removido_sem_inicio",
 ]);
 
 export function normalizeEventoKey(evento?: string | null): EventoHistoricoKey {
@@ -105,6 +110,8 @@ export function normalizeEventoKey(evento?: string | null): EventoHistoricoKey {
     .replace(/\s+/g, "_");
   if (!raw) return "unknown";
   if (raw in LABELS) return raw as EventoHistoricoKey;
+  // Contém "leitura" — não pode virar "lido"/Pedido adicionado.
+  if (raw.includes("leitura_remov")) return "leitura_removida";
   if (raw.includes("encerrado")) return "encerrado_sistema";
   if (raw.includes("entregue")) return "entregue";
   if (raw.includes("ausente")) return "ausente";
@@ -127,9 +134,10 @@ export function normalizeEventoKey(evento?: string | null): EventoHistoricoKey {
 
 export function labelEventoHistorico(evento?: string | null, acaoLabel?: string | null): string {
   const key = normalizeEventoKey(evento);
+  const fallback = String(acaoLabel ?? "").trim();
+  if (key === "leitura_removida" && fallback) return fallback;
   const mapped = LABELS[key];
   if (mapped) return mapped;
-  const fallback = String(acaoLabel ?? "").trim();
   if (fallback) return fallback;
   const raw = String(evento ?? "").trim();
   if (!raw) return "Movimentação registrada";
@@ -199,6 +207,10 @@ export function iconEventoHistorico(evento?: string | null): keyof typeof Ionico
       return "layers-outline";
     case "nova_saida_mesmo_entregador":
       return "repeat-outline";
+    case "leitura_removida":
+    case "desatribuido":
+    case "removido_sem_inicio":
+      return "trash-outline";
     default:
       return "ellipse";
   }

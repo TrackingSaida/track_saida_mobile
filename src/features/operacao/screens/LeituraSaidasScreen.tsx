@@ -121,7 +121,7 @@ type SessaoResumoSnapshot = {
   itens: LeituraSaidaItem[];
 };
 
-type StatusLeituraSaida = "sucesso" | "nao_coletado" | "erro" | "alterado";
+type StatusLeituraSaida = "sucesso" | "nao_coletado" | "erro" | "alterado" | "removido";
 
 type FeedbackTipo = "sucesso" | "nao_coletado" | "alterado" | "erro" | "duplicado" | "info";
 
@@ -272,6 +272,8 @@ function labelResumoStatus(status: StatusLeituraSaida): string {
       return "Código não coletado";
     case "alterado":
       return "Entregador alterado";
+    case "removido":
+      return "Leitura removida";
     case "erro":
       return "Erro ao registrar";
     default:
@@ -375,12 +377,27 @@ export default function LeituraSaidasScreen() {
     {
       onRemovido: (result) => {
         const code = String(result.codigo || "").trim().toUpperCase();
-        setLeituras((prev) =>
-          prev.filter((l) => {
+        setLeituras((prev) => {
+          const filtered = prev.filter((l) => {
             if (result.id_saida && l.id_saida === result.id_saida) return false;
             return String(l.codigo || "").trim().toUpperCase() !== code;
-          })
-        );
+          });
+          return [
+            ...filtered,
+            {
+              codigo: result.codigo || code,
+              servico: null,
+              entregador: motoboyNome || "",
+              motoboyId: motoboyId ?? 0,
+              status: "removido" as const,
+            },
+          ];
+        });
+        setFeedbackVisual({
+          tipo: "sucesso",
+          mensagem: "Leitura removida",
+          codigo: result.codigo || code,
+        });
         if (motoboyId) recuperarSessaoAposRemocaoRef.current(motoboyId);
       },
       playOk: () => playSound("success"),
@@ -983,7 +1000,7 @@ export default function LeituraSaidasScreen() {
     let ML = 0;
     let Avulso = 0;
     for (const l of leiturasDoMotoboy) {
-      if (l.status === "erro") continue;
+      if (l.status === "erro" || l.status === "removido") continue;
       const b = classifyServicoBucket(l.servico);
       if (b === "Shopee") Shopee += 1;
       else if (b === "ML") ML += 1;
@@ -991,6 +1008,11 @@ export default function LeituraSaidasScreen() {
     }
     return { Shopee, ML, Avulso };
   }, [leiturasDoMotoboy]);
+
+  const temRemocaoRecente = useMemo(
+    () => leiturasDoMotoboy.some((l) => l.status === "removido"),
+    [leiturasDoMotoboy]
+  );
 
   const conferenciaHabilitada = effectiveConferenciaSaida(currentUser);
   const fluxoSessaoAtivo = effectiveConfirmacaoSaidaSessoes(currentUser);
@@ -1012,23 +1034,18 @@ export default function LeituraSaidasScreen() {
   );
 
   /** Contadores exibidos: sessão ao vivo; se vazia, última sessão finalizada. */
-  const exibirSucesso =
-    totalValidas > 0 || totalErros > 0 ? totalSucesso : sessaoFinalizadaSnap?.sucesso ?? 0;
-  const exibirTroca =
-    totalValidas > 0 || totalErros > 0 ? totalAlterado : sessaoFinalizadaSnap?.troca ?? 0;
-  const exibirNaoColetado =
-    totalValidas > 0 || totalErros > 0
-      ? totalNaoColetado
-      : sessaoFinalizadaSnap?.naoColetado ?? 0;
-  const exibirErros =
-    totalValidas > 0 || totalErros > 0 ? totalErros : sessaoFinalizadaSnap?.erros ?? 0;
-  const ultimaLeitura =
-    totalValidas > 0 || totalErros > 0
-      ? ultimaLeituraLive
-      : sessaoFinalizadaSnap?.ultima ?? undefined;
+  const sessaoAoVivo = totalValidas > 0 || totalErros > 0 || temRemocaoRecente;
+  const exibirSucesso = sessaoAoVivo ? totalSucesso : sessaoFinalizadaSnap?.sucesso ?? 0;
+  const exibirTroca = sessaoAoVivo ? totalAlterado : sessaoFinalizadaSnap?.troca ?? 0;
+  const exibirNaoColetado = sessaoAoVivo
+    ? totalNaoColetado
+    : sessaoFinalizadaSnap?.naoColetado ?? 0;
+  const exibirErros = sessaoAoVivo ? totalErros : sessaoFinalizadaSnap?.erros ?? 0;
+  const ultimaLeitura = sessaoAoVivo
+    ? ultimaLeituraLive
+    : sessaoFinalizadaSnap?.ultima ?? undefined;
   const temSessaoVisivel =
-    totalValidas > 0 ||
-    totalErros > 0 ||
+    sessaoAoVivo ||
     (sessaoFinalizadaSnap != null &&
       (sessaoFinalizadaSnap.sucesso > 0 ||
         sessaoFinalizadaSnap.troca > 0 ||
@@ -1994,6 +2011,8 @@ export default function LeituraSaidasScreen() {
         return { border: "rgba(13,110,253,0.45)", fg: "#0d6efd" };
       case "nao_coletado":
         return { border: "rgba(255,193,7,0.55)", fg: "#856404" };
+      case "removido":
+        return { border: "rgba(25,135,84,0.45)", fg: "#198754" };
       case "erro":
         return { border: "rgba(220,53,69,0.45)", fg: "#dc3545" };
       default:
@@ -2487,7 +2506,12 @@ export default function LeituraSaidasScreen() {
                         borderRadius: 10,
                         paddingVertical: 10,
                         paddingHorizontal: 12,
-                        backgroundColor: "rgba(220,53,69,0.92)",
+                        backgroundColor:
+                          modoRemocao.faixa?.tipo === "ok"
+                            ? "rgba(25,135,84,0.92)"
+                            : modoRemocao.faixa?.tipo === "erro"
+                              ? "rgba(220,53,69,0.92)"
+                              : "rgba(108,117,125,0.92)",
                       }}
                     >
                       <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>

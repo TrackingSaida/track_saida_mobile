@@ -536,15 +536,6 @@ export default function ScanScreen({ navigation, route }: Props) {
 
   useFocusEffect(
     useCallback(() => {
-      clearSessionIfRotaIniciada();
-      return () => {
-        modoRemocao.sairModoRemover();
-      };
-    }, [clearSessionIfRotaIniciada, modoRemocao])
-  );
-
-  useFocusEffect(
-    useCallback(() => {
       const sub = navigation.addListener("beforeRemove", (e) => {
         const type = e.data.action.type;
         if (type !== "GO_BACK" && type !== "POP") return;
@@ -588,6 +579,15 @@ export default function ScanScreen({ navigation, route }: Props) {
       playOk: () => playSound("success"),
       playErr: () => playSound("error"),
     }
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      clearSessionIfRotaIniciada();
+      return () => {
+        modoRemocao.sairModoRemover();
+      };
+    }, [clearSessionIfRotaIniciada, modoRemocao])
   );
 
   const removerLeitura = useCallback(
@@ -1324,7 +1324,12 @@ export default function ScanScreen({ navigation, route }: Props) {
             borderRadius: 10,
             paddingVertical: 10,
             paddingHorizontal: 12,
-            backgroundColor: "rgba(220,53,69,0.92)",
+            backgroundColor:
+              modoRemocao.faixa?.tipo === "ok"
+                ? "rgba(25,135,84,0.92)"
+                : modoRemocao.faixa?.tipo === "erro"
+                  ? "rgba(220,53,69,0.92)"
+                  : "rgba(108,117,125,0.92)",
             zIndex: 5,
           }}
         >

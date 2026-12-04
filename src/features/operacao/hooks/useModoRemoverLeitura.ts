@@ -61,8 +61,9 @@ export function useModoRemoverLeitura(ctx: Ctx, options: Options) {
 
       const key = codigo.toUpperCase();
       if (removidOsRef.current.has(key)) {
-        setFaixa({ tipo: "erro", texto: "Este código já saiu desta leitura." });
-        optionsRef.current.playErr?.();
+        // Re-bip após sucesso: reforço positivo, não erro de registro.
+        setFaixa({ tipo: "ok", texto: "Leitura já removida nesta sessão." });
+        optionsRef.current.playOk?.();
         return;
       }
 
@@ -79,7 +80,10 @@ export function useModoRemoverLeitura(ctx: Ctx, options: Options) {
             motoboyId: c.motoboyId,
           });
           removidOsRef.current.add(key);
-          setFaixa({ tipo: "ok", texto: `Removido · ${result.codigo || codigo}` });
+          setFaixa({
+            tipo: "ok",
+            texto: `Leitura removida · ${result.codigo || codigo}`,
+          });
           optionsRef.current.playOk?.();
           optionsRef.current.onRemovido(result);
         } catch (error: unknown) {
