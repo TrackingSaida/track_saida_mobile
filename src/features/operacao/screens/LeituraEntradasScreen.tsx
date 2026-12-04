@@ -44,6 +44,8 @@ import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
 import { useScannerTorch } from "../../entregas/hooks/useScannerTorch";
 import ScannerTorchButton from "../../entregas/components/ScannerTorchButton";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
+import { useModoRemoverLeitura } from "../hooks/useModoRemoverLeitura";
+import { confirmarERemoverLeituraPorId } from "../leiturasRemocaoApi";
 
 type StatusLeitura = "sucesso" | "duplicado" | "erro";
 type FeedbackTipo = StatusLeitura | "info";
@@ -52,6 +54,7 @@ interface LeituraEntradaItem {
   codigo: string;
   servico: string;
   status: StatusLeitura;
+  id_saida?: number;
 }
 
 const SCAN_DEBOUNCE_MS = 1500;
@@ -144,10 +147,29 @@ export default function LeituraEntradasScreen() {
   const holdScannerCamera = avulsoModalVisible || photoCaptureActive;
   const [resumoDia, setResumoDia] = useState<EntradaResumoDia>(RESUMO_DIA_VAZIO);
   const [resumoLoading, setResumoLoading] = useState(false);
+  const [listaExpandida, setListaExpandida] = useState(false);
+  const [removendoId, setRemovendoId] = useState<number | null>(null);
   const scanLocked = useRef(false);
   const feedbackClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const torch = useScannerTorch(
     cameraOpen && !modoManual && !modoLeitorFisico && !!permission?.granted && !holdScannerCamera
+  );
+  const modoRemocao = useModoRemoverLeitura(
+    { fluxo: "entrada" },
+    {
+      onRemovido: (result) => {
+        const code = String(result.codigo || "").trim().toUpperCase();
+        setLeituras((prev) =>
+          prev.filter((l) => {
+            if (result.id_saida && l.id_saida === result.id_saida) return false;
+            return String(l.codigo || "").trim().toUpperCase() !== code;
+          })
+        );
+        void getEntradaResumoDia().then(setResumoDia).catch(() => undefined);
+      },
+      playOk: () => playSound("success"),
+      playErr: () => playSound("error"),
+    }
   );
 
   const styles = useMemo(
@@ -477,10 +499,44 @@ export default function LeituraEntradasScreen() {
     setCameraOpen(true);
   }, []);
 
+  const confirmarRemoverEntrada = useCallback(
+    (item: LeituraEntradaItem) => {
+      if (!item.id_saida) {
+        Alert.alert("Remover", "Esta linha ainda não tem id para remover.");
+        return;
+      }
+      void (async () => {
+        setRemovendoId(item.id_saida!);
+        try {
+          const result = await confirmarERemoverLeituraPorId(item.id_saida!, item.codigo);
+          if (result) {
+            setLeituras((prev) => prev.filter((l) => l.id_saida !== item.id_saida));
+            void getEntradaResumoDia().then(setResumoDia).catch(() => undefined);
+          }
+        } finally {
+          setRemovendoId(null);
+        }
+      })();
+    },
+    []
+  );
+
   const processar = useCallback(
     async (raw: string, origem: "camera" | "manual" | "leitor") => {
       const rawStr = String(raw || "").trim();
       if (!rawStr || scanLocked.current) return;
+
+      if (modoRemocao.modoRemover) {
+        const classifiedRem = classifyCodigoParaOperacao(rawStr);
+        if (!classifiedRem.ok || !classifiedRem.codigo) {
+          playSound("error");
+          pushFeedback("erro", !classifiedRem.ok ? classifiedRem.motivo : "Código inválido");
+          return;
+        }
+        const cRem = classifiedRem.codigo.trim().toUpperCase();
+        await modoRemocao.processarCodigoRemocao(cRem, origem === "manual" ? "manual" : "camera");
+        return;
+      }
 
       const classified = classifyCodigoParaOperacao(rawStr);
       if (!classified.ok || !classified.codigo) {
@@ -516,13 +572,14 @@ export default function LeituraEntradasScreen() {
           qr_payload_raw: classified.qr_payload_raw,
         });
         const servico = labelServicoUi(res.servico, c);
+        const idSaida = res.id_saida;
         if (res.qr_atualizado) {
-          appendLeitura({ codigo: c, servico, status: "sucesso" });
+          appendLeitura({ codigo: c, servico, status: "sucesso", id_saida: idSaida });
           playSound("success");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           pushFeedback("sucesso", "QR da etiqueta salvo", c);
         } else if (res.qr_alerta) {
-          appendLeitura({ codigo: c, servico, status: "sucesso" });
+          appendLeitura({ codigo: c, servico, status: "sucesso", id_saida: idSaida });
           if (!res.ja_existia) aplicarResumoLocal(servico);
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -532,7 +589,7 @@ export default function LeituraEntradasScreen() {
             c
           );
         } else {
-          appendLeitura({ codigo: c, servico, status: "sucesso" });
+          appendLeitura({ codigo: c, servico, status: "sucesso", id_saida: idSaida });
           aplicarResumoLocal(servico);
           playSound("success");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -577,7 +634,7 @@ export default function LeituraEntradasScreen() {
         }, SCAN_UNLOCK_MS);
       }
     },
-    [appendLeitura, aplicarResumoLocal, pushFeedback]
+    [appendLeitura, aplicarResumoLocal, pushFeedback, modoRemocao]
   );
 
   const onBarcode = useCallback(
@@ -744,7 +801,14 @@ export default function LeituraEntradasScreen() {
         </View>
       </ScrollView>
 
-      <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
+      <Modal
+        visible={cameraOpen}
+        animationType="slide"
+        onRequestClose={() => {
+          setCameraOpen(false);
+          modoRemocao.sairModoRemover();
+        }}
+      >
         {modoManual ? (
           <View style={styles.modoManualWrap}>
             <TouchableOpacity onPress={() => setModoManual(false)}>
@@ -783,7 +847,13 @@ export default function LeituraEntradasScreen() {
                 <Text style={styles.btnAvulsoFooterText}>Lançar Avulso</Text>
               </TouchableOpacity>
             ) : null}
-            <TouchableOpacity style={styles.linkManual} onPress={() => setCameraOpen(false)}>
+            <TouchableOpacity
+              style={styles.linkManual}
+              onPress={() => {
+                setCameraOpen(false);
+                modoRemocao.sairModoRemover();
+              }}
+            >
               <Text style={styles.linkManualText}>Fechar scanner</Text>
             </TouchableOpacity>
           </View>
@@ -793,7 +863,10 @@ export default function LeituraEntradasScreen() {
             disabled={loading}
             title="Leitor físico de entradas"
             subtitle={`Entradas nesta sessão: ${totalOk}`}
-            onClose={() => setCameraOpen(false)}
+            onClose={() => {
+              setCameraOpen(false);
+              modoRemocao.sairModoRemover();
+            }}
             onScan={(codigo) => processar(codigo, "leitor")}
           >
             {renderFeedbackStrip("main")}
@@ -820,7 +893,13 @@ export default function LeituraEntradasScreen() {
           <View style={styles.cameraModalOverlay}>
             <View style={styles.cameraHeader}>
               <View style={styles.cameraHeaderRow}>
-                <Pressable onPress={() => setCameraOpen(false)} accessibilityLabel="Fechar câmera">
+                <Pressable
+                  onPress={() => {
+                    setCameraOpen(false);
+                    modoRemocao.sairModoRemover();
+                  }}
+                  accessibilityLabel="Fechar câmera"
+                >
                   <Text style={styles.cameraBackText}>← Fechar</Text>
                 </Pressable>
                 <View style={styles.cameraMeta}>
@@ -831,6 +910,28 @@ export default function LeituraEntradasScreen() {
             </View>
 
             {renderFeedbackStrip("camera")}
+
+            {modoRemocao.modoRemover ? (
+              <View
+                style={{
+                  marginHorizontal: 16,
+                  marginBottom: 8,
+                  borderRadius: 10,
+                  paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  backgroundColor: "rgba(220,53,69,0.92)",
+                }}
+              >
+                <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
+                  {modoRemocao.faixa?.texto || "Aponte para o código a remover"}
+                </Text>
+                <TouchableOpacity onPress={modoRemocao.sairModoRemover} style={{ marginTop: 8 }}>
+                  <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>
+                    Voltar a registrar
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
 
             {!permission?.granted ? (
               <View
@@ -912,11 +1013,85 @@ export default function LeituraEntradasScreen() {
                       <Text style={styles.cameraFooterStatus}>Aguardando primeiro código…</Text>
                     )}
                   </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.btnAvulsoFooter,
+                      {
+                        backgroundColor: modoRemocao.modoRemover ? "#dc3545" : "rgba(220,53,69,0.85)",
+                        marginBottom: 8,
+                      },
+                      (loading || cameraBusy) && styles.btnDisabled,
+                    ]}
+                    onPress={() =>
+                      modoRemocao.modoRemover
+                        ? modoRemocao.sairModoRemover()
+                        : modoRemocao.entrarModoRemover()
+                    }
+                    disabled={loading || cameraBusy}
+                  >
+                    <Text style={styles.btnAvulsoFooterText}>
+                      {modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"}
+                    </Text>
+                  </TouchableOpacity>
+                  {leituras.some((l) => l.status === "sucesso" && l.id_saida) ? (
+                    <TouchableOpacity
+                      style={[styles.btnAvulsoFooter, { backgroundColor: "rgba(0,0,0,0.55)", marginBottom: 8 }]}
+                      onPress={() => setListaExpandida((v) => !v)}
+                    >
+                      <Text style={styles.btnAvulsoFooterText}>
+                        {listaExpandida
+                          ? "Ocultar lista"
+                          : `Ver lista (${leituras.filter((l) => l.status === "sucesso").length})`}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {listaExpandida ? (
+                    <ScrollView style={{ maxHeight: 160, marginBottom: 8 }}>
+                      {leituras
+                        .filter((l) => l.status === "sucesso" && l.id_saida)
+                        .slice()
+                        .reverse()
+                        .map((item) => (
+                          <View
+                            key={`${item.id_saida}-${item.codigo}`}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              paddingVertical: 8,
+                              borderBottomWidth: StyleSheet.hairlineWidth,
+                              borderBottomColor: "rgba(255,255,255,0.25)",
+                            }}
+                          >
+                            <Text style={{ color: "#fff", flex: 1 }} numberOfLines={1}>
+                              {item.codigo}
+                            </Text>
+                            <TouchableOpacity
+                              onPress={() => confirmarRemoverEntrada(item)}
+                              disabled={removendoId === item.id_saida}
+                              style={{
+                                paddingHorizontal: 12,
+                                paddingVertical: 6,
+                                minHeight: 32,
+                                borderRadius: 6,
+                                backgroundColor: "rgba(220,53,69,0.85)",
+                              }}
+                            >
+                              {removendoId === item.id_saida ? (
+                                <ActivityIndicator color="#fff" size="small" />
+                              ) : (
+                                <Text style={{ color: "#fff", fontWeight: "600" }}>Remover</Text>
+                              )}
+                            </TouchableOpacity>
+                          </View>
+                        ))}
+                    </ScrollView>
+                  ) : null}
                   {podeAvulso ? (
                     <TouchableOpacity
                       style={[styles.btnAvulsoFooter, (loading || cameraBusy) && styles.btnDisabled]}
                       onPress={() => setAvulsoModalVisible(true)}
-                      disabled={loading || cameraBusy}
+                      disabled={loading || cameraBusy || modoRemocao.modoRemover}
                       accessibilityLabel="Lançar Avulso"
                     >
                       <Text style={styles.btnAvulsoFooterText}>Lançar Avulso</Text>

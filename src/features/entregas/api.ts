@@ -608,7 +608,24 @@ export async function lancarAvulsoMobile(body: {
 }
 
 export async function removerEntrega(idSaida: number): Promise<void> {
-  await client.delete(`/mobile/entrega/${idSaida}`);
+  await client.post(`/leituras/${idSaida}/remover`, {
+    motivo: "Remoção de leitura pelo app do entregador",
+  });
+}
+
+export async function removerLeituraPorCodigoSaida(params: {
+  codigo: string;
+  motoboyId?: number;
+}): Promise<{ removido: boolean; id_saida: number; codigo: string }> {
+  const { data } = await client.post<{ removido: boolean; id_saida: number; codigo: string }>(
+    "/leituras/remover-por-codigo",
+    {
+      codigo: params.codigo,
+      fluxo: "saida",
+      ...(params.motoboyId != null ? { motoboy_id: params.motoboyId } : {}),
+    }
+  );
+  return data;
 }
 
 export async function postNovaTentativa(idSaida: number): Promise<{ tentativa: number }> {

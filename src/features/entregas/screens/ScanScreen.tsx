@@ -21,9 +21,11 @@ import type { BarcodeScanningResult } from "expo-camera";
 import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { useScannerTorch } from "../hooks/useScannerTorch";
 import ScannerTorchButton from "../components/ScannerTorchButton";
-import { scanCodigo, assumirEntrega, removerEntrega, getEntrega, confirmarNovaSaidaMesmoEntregador, confirmarReativacaoEncerrado, lancarAvulsoMobile, confirmarSaidaSessoes, getSaidaSessoesPendentes, type ScanOrigem } from "../api";
+import { scanCodigo, assumirEntrega, getEntrega, confirmarNovaSaidaMesmoEntregador, confirmarReativacaoEncerrado, lancarAvulsoMobile, confirmarSaidaSessoes, getSaidaSessoesPendentes, type ScanOrigem } from "../api";
 import { formatApiError } from "../../../utils/formatApiError";
 import { classifyCodigoParaOperacao } from "../../operacao/parseCodigoQr";
+import { useModoRemoverLeitura } from "../../operacao/hooks/useModoRemoverLeitura";
+import { confirmarERemoverLeituraPorId, mensagemErroRemocao } from "../../operacao/leiturasRemocaoApi";
 import { useScanSessionStore } from "../../../store/scanSessionStore";
 import { useDeliveryStore } from "../../../store/deliveryStore";
 import { useMotoboyPrefsStore } from "../../../store/motoboyPrefsStore";
@@ -535,7 +537,10 @@ export default function ScanScreen({ navigation, route }: Props) {
   useFocusEffect(
     useCallback(() => {
       clearSessionIfRotaIniciada();
-    }, [clearSessionIfRotaIniciada])
+      return () => {
+        modoRemocao.sairModoRemover();
+      };
+    }, [clearSessionIfRotaIniciada, modoRemocao])
   );
 
   useFocusEffect(
@@ -566,24 +571,50 @@ export default function ScanScreen({ navigation, route }: Props) {
     [navigation]
   );
 
-  const removerLeitura = useCallback(async (id_saida: number) => {
-    const snapshot = leiturasSession;
-    setRemovendoId(id_saida);
-    removeLeituraStore(id_saida); // atualização otimista para refletir no contador na hora
-    try {
-      await removerEntrega(id_saida);
-    } catch (error: unknown) {
-      setLeiturasStore(snapshot); // rollback se a API falhar
-      const apiErro = extrairErroApi(error);
-      if (apiErro.code === "DELETE_WINDOW_EXPIRED") {
-        Alert.alert("Exclusão indisponível", "Esse registro passou da janela de 24h e não pode ser removido.");
-      } else {
-        Alert.alert("Erro", apiErro.message);
-      }
-    } finally {
-      setRemovendoId(null);
+  const currentMotoboyId = useAuthStore((s) => s.currentUser?.motoboy_id ?? undefined);
+  const modoRemocao = useModoRemoverLeitura(
+    { fluxo: "saida", motoboyId: currentMotoboyId ?? undefined },
+    {
+      onRemovido: (result) => {
+        removeLeituraStore(result.id_saida);
+        const code = String(result.codigo || "").trim().toUpperCase();
+        if (code) {
+          const still = useScanSessionStore
+            .getState()
+            .leituras.find((l) => String(l.codigo || "").trim().toUpperCase() === code);
+          if (still) removeLeituraStore(still.id_saida);
+        }
+      },
+      playOk: () => playSound("success"),
+      playErr: () => playSound("error"),
     }
-  }, [leiturasSession, removeLeituraStore, setLeiturasStore]);
+  );
+
+  const removerLeitura = useCallback(
+    (id_saida: number) => {
+      const item = leiturasSession.find((l) => l.id_saida === id_saida);
+      const codigo = item?.codigo || String(id_saida);
+      void (async () => {
+        setRemovendoId(id_saida);
+        try {
+          const snapshot = leiturasSession;
+          const result = await confirmarERemoverLeituraPorId(id_saida, codigo, {
+            onConfirmado: () => {
+              removeLeituraStore(id_saida);
+            },
+          });
+          if (!result) {
+            setLeiturasStore(snapshot);
+          }
+        } catch (error: unknown) {
+          Alert.alert("Erro", mensagemErroRemocao(error));
+        } finally {
+          setRemovendoId(null);
+        }
+      })();
+    },
+    [leiturasSession, removeLeituraStore, setLeiturasStore]
+  );
 
   const contadores = useMemo(() => {
     let Shopee = 0;
@@ -630,6 +661,10 @@ export default function ScanScreen({ navigation, route }: Props) {
       }
       const c = String(cls.codigo || "").trim().toUpperCase();
       if (!c) return;
+      if (modoRemocao.modoRemover) {
+        await modoRemocao.processarCodigoRemocao(c, origem === "manual" ? "manual" : "camera");
+        return;
+      }
       const codigoParaApi = cls.qr_payload_raw?.trim() ? cls.qr_payload_raw.trim() : c;
       if (codigosLidosSessao.has(c)) {
         if (shouldNotifyDuplicate(`sess:${c}`)) {
@@ -814,7 +849,7 @@ export default function ScanScreen({ navigation, route }: Props) {
         else setLoading(false);
       }
     },
-    [addLeitura, codigosLidosSessao, pushFeedback, handlePostScanDelivery]
+    [addLeitura, codigosLidosSessao, pushFeedback, handlePostScanDelivery, modoRemocao]
   );
 
   const handleBarcodeScanned = useCallback(
@@ -1234,8 +1269,14 @@ export default function ScanScreen({ navigation, route }: Props) {
         >
           <Text style={styles.backTextWhite}>← Voltar</Text>
         </TouchableOpacity>
-        <Text style={styles.titleWhite}>Escanear</Text>
-        <Text style={styles.subtitleWhite}>Aponte para o QRCode da etiqueta</Text>
+        <Text style={styles.titleWhite}>
+          {modoRemocao.modoRemover ? "Remover leitura" : "Escanear"}
+        </Text>
+        <Text style={styles.subtitleWhite}>
+          {modoRemocao.modoRemover
+            ? "Aponte para o código a remover"
+            : "Aponte para o QRCode da etiqueta"}
+        </Text>
       </View>
 
       {/*
@@ -1270,6 +1311,31 @@ export default function ScanScreen({ navigation, route }: Props) {
       {!holdScannerCamera ? (
         <View style={styles.scanFrameContainer} pointerEvents="none">
           <ScanFrameOverlay wrapStyle={styles.scanFrameWrap} />
+        </View>
+      ) : null}
+
+      {modoRemocao.modoRemover ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 16,
+            right: 16,
+            top: insets.top + 88,
+            borderRadius: 10,
+            paddingVertical: 10,
+            paddingHorizontal: 12,
+            backgroundColor: "rgba(220,53,69,0.92)",
+            zIndex: 5,
+          }}
+        >
+          <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
+            {modoRemocao.faixa?.texto || "Aponte para o código a remover"}
+          </Text>
+          <TouchableOpacity onPress={modoRemocao.sairModoRemover} style={{ marginTop: 8 }}>
+            <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>
+              Voltar a registrar
+            </Text>
+          </TouchableOpacity>
         </View>
       ) : null}
 
@@ -1358,9 +1424,27 @@ export default function ScanScreen({ navigation, route }: Props) {
 
         <View style={styles.secondaryActionsRow}>
           <TouchableOpacity
+            style={[
+              styles.secondaryActionBtn,
+              modoRemocao.modoRemover && { borderColor: "#dc3545", backgroundColor: "rgba(220,53,69,0.35)" },
+              (cameraBusy || loading) && styles.secondaryActionBtnDisabled,
+            ]}
+            onPress={() =>
+              modoRemocao.modoRemover
+                ? modoRemocao.sairModoRemover()
+                : modoRemocao.entrarModoRemover()
+            }
+            disabled={cameraBusy || loading}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.secondaryActionBtnText}>
+              {modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={[styles.secondaryActionBtn, (cameraBusy || loading) && styles.secondaryActionBtnDisabled]}
             onPress={() => setShowAvulsoSelect(true)}
-            disabled={cameraBusy || loading}
+            disabled={cameraBusy || loading || modoRemocao.modoRemover}
             activeOpacity={0.85}
           >
             <Text style={styles.secondaryActionBtnText}>Selecionar avulso</Text>

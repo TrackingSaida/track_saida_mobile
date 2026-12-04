@@ -619,9 +619,8 @@ export async function removerLeituraColeta(
   idSaida: number,
   motivo?: string
 ): Promise<RemoverLeituraColetaResult> {
-  const { data } = await client.delete<RemoverLeituraColetaResult>(
-    `/coletas/operacionais/leituras/${idSaida}`,
-    { params: motivo ? { motivo } : undefined }
-  );
+  const { data } = await client.post<RemoverLeituraColetaResult>(`/leituras/${idSaida}/remover`, {
+    ...(motivo ? { motivo } : {}),
+  });
   return data;
 }
