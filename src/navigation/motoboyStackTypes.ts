@@ -40,13 +40,25 @@ export type MotoboyRootStackParamList = {
     | undefined;
   RotasHistorico: undefined;
   DevolverPacotes: { resume?: boolean } | undefined;
-  LeituraColetas: { baseId?: number; baseNome?: string } | undefined;
+  LeituraColetas:
+    | {
+        baseId?: number;
+        baseNome?: string;
+        totaisRefresh?: {
+          total: number;
+          shopee: number;
+          mercado_livre: number;
+          avulso: number;
+        };
+      }
+    | undefined;
   LeiturasColeta: {
     baseId: number;
     baseNome: string;
     dataOperacao?: string;
   };
   LeituraEntradas: undefined;
+  LeiturasEntrada: undefined;
   ConsultarColetas: undefined;
   EntregaDetail: { idSaida: number; resumeKind?: "entregue" | "ausente" };
   ResumoDetalhe: undefined;

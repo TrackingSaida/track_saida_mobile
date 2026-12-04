@@ -43,6 +43,13 @@ export type ColetasFluxoParamList = {
         baseNome?: string;
         /** YYYY-MM-DD; omitido = dia atual. Retroativo: admin/operador. */
         dataOperacao?: string;
+        /** Totais após remoção na lista de leituras. */
+        totaisRefresh?: {
+          total: number;
+          shopee: number;
+          mercado_livre: number;
+          avulso: number;
+        };
       }
     | undefined;
   LeiturasColeta: {
@@ -57,6 +64,8 @@ export type OperacaoStackParamList = {
   StaffOperacao: undefined;
   LeituraSaidas: { resumeAvulso?: boolean } | undefined;
   LeituraEntradas: undefined;
+  LeiturasEntrada: undefined;
+  LeiturasSaida: undefined;
   ConferenciaSaida: ConferenciaSaidaParams;
   SaidasPorMotoboy: undefined;
 } & ColetasFluxoParamList;
