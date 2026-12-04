@@ -127,12 +127,19 @@ type FeedbackTipo = "sucesso" | "nao_coletado" | "alterado" | "erro" | "duplicad
 
 interface LeituraSaidaItem {
   codigo: string;
+  /** Rótulo amigável (avulso); se ausente, a UI usa `codigo`. */
+  codigoExibicao?: string | null;
   servico?: string | null;
   entregador: string;
   /** Motoboy para o qual a leitura foi contada (igual à web: duplicidade por entregador+código). */
   motoboyId: number;
   status: StatusLeituraSaida;
   id_saida?: number;
+}
+
+function textoCodigoLeitura(item: Pick<LeituraSaidaItem, "codigo" | "codigoExibicao">): string {
+  const exibicao = String(item.codigoExibicao || "").trim();
+  return exibicao || item.codigo;
 }
 
 interface FeedbackVisual {
@@ -1167,7 +1174,11 @@ export default function LeituraSaidasScreen() {
     setListaExpandida(false);
     setOpcoesCameraAbertas(false);
     modoRemocao.sairModoRemover();
-  }, [modoRemocao]);
+    // Garante Finalizar na pré-câmera após bip/avulso (sessão pode ter aberto na câmera).
+    if (fluxoSessaoAtivo && motoboyId != null) {
+      recuperarSessaoAposRemocaoRef.current(motoboyId);
+    }
+  }, [fluxoSessaoAtivo, modoRemocao, motoboyId]);
 
   const abrirCameraExplicito = useCallback(() => {
     suppressAutoCameraRef.current = false;
@@ -1427,7 +1438,11 @@ export default function LeituraSaidasScreen() {
   }, [leituras, motoboyId]);
 
   const processarLeitura = useCallback(
-    async (raw: string, origem: "camera" | "manual" | "leitor" | "selecao") => {
+    async (
+      raw: string,
+      origem: "camera" | "manual" | "leitor" | "selecao",
+      opts?: { codigoExibicao?: string | null }
+    ) => {
       if (!podeLerSaida) {
         pushFeedback("info", "Sem permissão para leitura de saídas.");
         return;
@@ -1439,6 +1454,7 @@ export default function LeituraSaidasScreen() {
 
       const rawStr = String(raw || "").trim();
       if (!rawStr || scanLocked.current) return;
+      const codigoExibicaoOpt = String(opts?.codigoExibicao || "").trim() || null;
 
       const cls = classifyCodigoParaOperacao(rawStr);
       if (!cls.ok) {
@@ -1545,6 +1561,7 @@ export default function LeituraSaidasScreen() {
         const statusBackend = res?.status ?? "Saiu para entrega";
         const item: LeituraSaidaItem = {
           codigo: c,
+          codigoExibicao: codigoExibicaoOpt,
           servico: servicoEfetivo,
           entregador: motoboyNome,
           motoboyId,
@@ -1553,26 +1570,27 @@ export default function LeituraSaidasScreen() {
         };
 
         setLeituras((prev) => [...prev, item]);
+        const codigoFeedback = codigoExibicaoOpt || c;
         if (item.status === "nao_coletado") {
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          pushFeedback("nao_coletado", "Código não coletado", c);
+          pushFeedback("nao_coletado", "Código não coletado", codigoFeedback);
         } else if (res.qr_atualizado) {
           playSound("success");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          pushFeedback("sucesso", "QR da etiqueta salvo", c);
+          pushFeedback("sucesso", "QR da etiqueta salvo", codigoFeedback);
         } else if (res.qr_alerta) {
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
           pushFeedback(
             "info",
             res.qr_alerta_mensagem || "Bipe de novo o QR do Mercado Livre para a etiqueta",
-            c
+            codigoFeedback
           );
         } else {
           playSound("success");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          pushFeedback("sucesso", "Registrado com sucesso", c);
+          pushFeedback("sucesso", "Registrado com sucesso", codigoFeedback);
         }
       } catch (err) {
         const ax = err as AxiosError<{
@@ -1768,19 +1786,28 @@ export default function LeituraSaidasScreen() {
               }
             : {}),
         });
-        const novos = (res.saidas ?? []).map((s) => ({
-          codigo: String(s.codigo ?? ""),
-          servico: String(s.servico ?? "Avulso"),
-          entregador: motoboyNome,
-          motoboyId,
-          status: "sucesso" as StatusLeituraSaida,
-        }));
+        const novos = (res.saidas ?? []).map((s, idx) => {
+          const label =
+            String(s.label || res.labels?.[idx] || "").trim() || null;
+          return {
+            codigo: String(s.codigo ?? ""),
+            codigoExibicao: label,
+            servico: String(s.servico ?? "Avulso"),
+            entregador: motoboyNome,
+            motoboyId,
+            status: "sucesso" as StatusLeituraSaida,
+            id_saida: s.id_saida,
+          };
+        });
         if (novos.length > 0) {
           setLeituras((prev) => [...prev, ...novos]);
         }
         pushFeedback("sucesso", res.mensagem || "Avulsos lançados com sucesso.");
         setAvulsoModalVisible(false);
         setModoManual(false);
+        if (fluxoSessaoAtivo) {
+          void recuperarSessaoDoServidor(motoboyId);
+        }
         if (!cameraAtiva) {
           abrirCameraExplicito();
         }
@@ -1791,7 +1818,15 @@ export default function LeituraSaidasScreen() {
         setLoading(false);
       }
     },
-    [motoboyId, motoboyNome, pushFeedback, abrirCameraExplicito, cameraAtiva]
+    [
+      motoboyId,
+      motoboyNome,
+      pushFeedback,
+      abrirCameraExplicito,
+      cameraAtiva,
+      fluxoSessaoAtivo,
+      recuperarSessaoDoServidor,
+    ]
   );
 
   const handleSelecionarAvulso = useCallback(
@@ -1804,9 +1839,11 @@ export default function LeituraSaidasScreen() {
       if (!codigo) {
         throw new Error("Avulso sem código.");
       }
+      const codigoExibicao =
+        String(item.codigo_exibicao || item.label || "").trim() || null;
       setLoading(true);
       try {
-        await processarLeitura(codigo, "selecao");
+        await processarLeitura(codigo, "selecao", { codigoExibicao });
         setAvulsoSelecionarVisible(false);
       } finally {
         setLoading(false);
@@ -2219,7 +2256,7 @@ export default function LeituraSaidasScreen() {
             <Text style={styles.ultimaTitulo}>Última leitura</Text>
             {motoboySelecionadoOk && ultimaLeitura ? (
               <>
-                <Text style={styles.ultimaCodigo}>{ultimaLeitura.codigo}</Text>
+                <Text style={styles.ultimaCodigo}>{textoCodigoLeitura(ultimaLeitura)}</Text>
                 <Text
                   style={[
                     styles.ultimaStatus,
@@ -2434,7 +2471,7 @@ export default function LeituraSaidasScreen() {
                     <Text style={styles.cameraFooterLabel}>Última leitura</Text>
                     {ultimaLeitura ? (
                       <Text style={styles.cameraFooterCodigo} numberOfLines={1}>
-                        {ultimaLeitura.codigo}
+                        {textoCodigoLeitura(ultimaLeitura)}
                         <Text style={styles.cameraFooterStatus}>
                           {" · "}
                           {labelResumoStatus(ultimaLeitura.status)}
@@ -2517,7 +2554,7 @@ export default function LeituraSaidasScreen() {
                             }}
                           >
                             <Text style={{ color: "#fff", flex: 1 }} numberOfLines={1}>
-                              {item.codigo}
+                              {textoCodigoLeitura(item)}
                             </Text>
                             <TouchableOpacity
                               disabled={removendoId === item.id_saida}

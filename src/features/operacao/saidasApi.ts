@@ -332,6 +332,8 @@ export interface AvulsoCampoBusca {
 export interface AvulsoPendenteItem {
   id_saida: number;
   codigo?: string | null;
+  /** Identificação amigável; `codigo` permanece o interno AVULSO-*. */
+  codigo_exibicao?: string | null;
   status?: string | null;
   status_label?: string | null;
   base?: string | null;
