@@ -26,7 +26,7 @@ export default function ServicoCanalBadge({ servico, quantidade, bg, fg }: Props
           borderRadius: 8,
           backgroundColor: bg,
         },
-        logo: { width: 44, height: 16 },
+        logo: { width: 56, height: 22 },
         text: { fontSize: 12, fontWeight: "700", color: fg },
       }),
     [bg, fg]

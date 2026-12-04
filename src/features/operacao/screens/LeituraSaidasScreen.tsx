@@ -233,6 +233,7 @@ interface ConflitoTrocaEntregador {
   usuarioRegistro: string;
   novoEntregador: string;
   motoboyId: number;
+  servico?: string | null;
 }
 
 interface ConflitoLeituraDiaAnterior {
@@ -1663,6 +1664,7 @@ export default function LeituraSaidasScreen() {
             usuarioRegistro: res.username ?? "—",
             novoEntregador: motoboyNome,
             motoboyId,
+            servico: servicoEfetivo,
           });
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -1737,6 +1739,7 @@ export default function LeituraSaidasScreen() {
             usuarioRegistro,
             novoEntregador: motoboyNome,
             motoboyId,
+            servico: inferServicoSaida(c),
           });
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -2038,7 +2041,7 @@ export default function LeituraSaidasScreen() {
         ...prev,
         {
           codigo: conflito.codigo,
-          servico: null,
+          servico: conflito.servico ?? inferServicoSaida(conflito.codigo),
           entregador: conflito.novoEntregador,
           motoboyId: conflito.motoboyId,
           status: "alterado",
