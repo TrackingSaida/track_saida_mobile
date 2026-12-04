@@ -74,7 +74,7 @@ export default function EntregaCodigoHeader({
         badgesRow: { flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" },
         servicoBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
         servicoBadgeText: { fontSize: 11, fontWeight: "600" },
-        servicoLogo: { width: compact ? 42 : 48, height: compact ? 16 : 18 },
+        servicoLogo: { width: compact ? 50 : 56, height: compact ? 20 : 22 },
         statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
         statusBadgeText: { fontSize: 12, color: "#fff", fontWeight: "600" },
         entradaBadge: {

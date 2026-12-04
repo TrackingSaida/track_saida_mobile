@@ -242,32 +242,33 @@ export async function enqueueColetaQuantidades(params: {
   return { queued: true, actionId, clientActionId };
 }
 
-/** Há volume de coleta ainda não sincronizado (ou com erro) nesta base. */
+/**
+ * Volume de coleta com falha de sync nesta base.
+ * Pending/syncing não bloqueiam Finalizar — a fila ordena volume → finalizar.
+ */
 export function baseTemVolumeColetaPendente(baseId: number): boolean {
   const actions = useOutboxStore.getState().actions;
   return actions.some(
     (a) =>
       a.baseId === baseId &&
       isColetaVolumeOutboxKind(a.kind) &&
-      (a.state === "pending" || a.state === "syncing" || a.state === "failed")
+      a.state === "failed"
   );
 }
 
 export function mensagemErroVolumeColetaPendente(baseId: number): string | null {
   const actions = useOutboxStore.getState().actions;
-  const volume = actions.filter(
-    (a) => a.baseId === baseId && isColetaVolumeOutboxKind(a.kind)
+  const failed = actions.filter(
+    (a) =>
+      a.baseId === baseId &&
+      isColetaVolumeOutboxKind(a.kind) &&
+      a.state === "failed"
   );
-  const failed = volume.filter((a) => a.state === "failed");
-  const pending = volume.filter((a) => a.state === "pending" || a.state === "syncing");
   if (failed.length > 0) {
     return (
       failed[0]?.lastError ||
       "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar."
     );
-  }
-  if (pending.length > 0) {
-    return "Há pacotes aguardando sincronização nesta base. Aguarde o envio antes de finalizar, ou toque em Sincronizar.";
   }
   return null;
 }

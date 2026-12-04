@@ -979,14 +979,27 @@ export async function processOutboxQueue(): Promise<void> {
               "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
           }
         }
+        // Finalizar enfileirado cedo: volume ainda na fila — reagenda sem gastar attempt.
+        const finalizarAguardandoVolume =
+          action.kind === "coleta_finalizar" &&
+          /ainda não sincronizados|ainda não chegaram ao servidor/i.test(msg);
         // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
         const latest = (await loadActionSnapshot(action.actionId)) ?? action;
         const permanent = isPermanentSyncError(e);
-        const attempts = permanent ? MAX_ATTEMPTS : latest.attempts + 1;
+        const attempts = finalizarAguardandoVolume
+          ? latest.attempts
+          : permanent
+            ? MAX_ATTEMPTS
+            : latest.attempts + 1;
         const failed: OutboxDeliveryAction = {
           ...latest,
           attempts,
-          state: attempts >= MAX_ATTEMPTS || permanent ? "failed" : "pending",
+          state:
+            finalizarAguardandoVolume
+              ? "pending"
+              : attempts >= MAX_ATTEMPTS || permanent
+                ? "failed"
+                : "pending",
           lastError: msg,
         };
         await persistAction(failed);

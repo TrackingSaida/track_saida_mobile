@@ -2278,9 +2278,9 @@ export default function LeituraColetasScreen() {
     }
     if (baseTemVolumeColetaPendente(baseId)) {
       Alert.alert(
-        "Aguarde a sincronização",
+        "Erro de sincronização",
         mensagemErroVolumeColetaPendente(baseId) ||
-          "Há pacotes aguardando envio nesta base. Sincronize antes de finalizar."
+          "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar."
       );
       return;
     }
@@ -2296,8 +2296,6 @@ export default function LeituraColetasScreen() {
       playSound("success");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       pushFeedback("sucesso", "Coleta finalizada. Será enviada ao sincronizar.");
-      // Mantém base + resumo para o usuário ver a coleta atual (troca de base é manual).
-      fecharModosLeitura();
       setSituacaoPorBaseId((prev) => {
         const atual = prev[baseId];
         if (!atual) return prev;
@@ -2311,6 +2309,8 @@ export default function LeituraColetasScreen() {
           },
         };
       });
+      // Volta à seleção de base; volume/finalizar seguem na outbox em background.
+      limparSelecaoLocal();
     } catch (error) {
       Alert.alert("Não foi possível finalizar", formatApiError(error, "Tente novamente."));
     } finally {
@@ -2324,7 +2324,7 @@ export default function LeituraColetasScreen() {
     dataOperacao,
     entidadeArticle,
     entidadeLabelLower,
-    fecharModosLeitura,
+    limparSelecaoLocal,
     pushFeedback,
     situacaoSelecionada,
     totaisColeta.total,
