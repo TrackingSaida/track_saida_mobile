@@ -5,7 +5,7 @@ export interface StaffLeituraSessionItem {
   servico?: string | null;
   entregador: string;
   motoboyId: number;
-  status: "sucesso" | "nao_coletado" | "erro" | "alterado";
+  status: "sucesso" | "nao_coletado" | "erro" | "alterado" | "removido";
 }
 
 interface StaffScanSessionState {
@@ -36,7 +36,7 @@ function temLeiturasValidasNaoConfirmadas(state: {
   leituras: StaffLeituraSessionItem[];
 }): boolean {
   if (state.confirmada) return false;
-  return state.leituras.some((l) => l.status !== "erro");
+  return state.leituras.some((l) => l.status !== "erro" && l.status !== "removido");
 }
 
 export const useStaffScanSessionStore = create<StaffScanSessionState>((set, get) => ({

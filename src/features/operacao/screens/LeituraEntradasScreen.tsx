@@ -47,7 +47,7 @@ import PhysicalScannerInput from "../components/PhysicalScannerInput";
 import { useModoRemoverLeitura } from "../hooks/useModoRemoverLeitura";
 import { confirmarERemoverLeituraPorId } from "../leiturasRemocaoApi";
 
-type StatusLeitura = "sucesso" | "duplicado" | "erro";
+type StatusLeitura = "sucesso" | "duplicado" | "erro" | "removido";
 type FeedbackTipo = StatusLeitura | "info";
 
 interface LeituraEntradaItem {
@@ -105,6 +105,7 @@ function labelServicoUi(servico?: string | null, codigo?: string): string {
 function labelStatusUi(status: StatusLeitura): string {
   if (status === "sucesso") return "Entrada registrada";
   if (status === "duplicado") return "Já na base";
+  if (status === "removido") return "Leitura removida";
   return "Erro";
 }
 
@@ -160,12 +161,20 @@ export default function LeituraEntradasScreen() {
     {
       onRemovido: (result) => {
         const code = String(result.codigo || "").trim().toUpperCase();
-        setLeituras((prev) =>
-          prev.filter((l) => {
+        setLeituras((prev) => {
+          const filtered = prev.filter((l) => {
             if (result.id_saida && l.id_saida === result.id_saida) return false;
             return String(l.codigo || "").trim().toUpperCase() !== code;
-          })
-        );
+          });
+          return [
+            ...filtered,
+            {
+              codigo: result.codigo || code,
+              servico: "",
+              status: "removido" as const,
+            },
+          ];
+        });
         void getEntradaResumoDia().then(setResumoDia).catch(() => undefined);
       },
       playOk: () => playSound("success"),
@@ -1065,7 +1074,12 @@ export default function LeituraEntradasScreen() {
                         borderRadius: 10,
                         paddingVertical: 10,
                         paddingHorizontal: 12,
-                        backgroundColor: "rgba(220,53,69,0.92)",
+                        backgroundColor:
+                          modoRemocao.faixa?.tipo === "ok"
+                            ? "rgba(25,135,84,0.92)"
+                            : modoRemocao.faixa?.tipo === "erro"
+                              ? "rgba(220,53,69,0.92)"
+                              : "rgba(108,117,125,0.92)",
                       }}
                     >
                       <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>

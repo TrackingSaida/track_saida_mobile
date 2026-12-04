@@ -94,7 +94,7 @@ import {
 } from "../../entregas/utils/externalNavigation";
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 
-type StatusLeitura = "pendente" | "enviado" | "duplicado" | "erro";
+type StatusLeitura = "pendente" | "enviado" | "duplicado" | "erro" | "removido";
 
 interface UltimaLeituraLocal {
   codigo: string;
@@ -937,6 +937,11 @@ export default function LeituraColetasScreen() {
             const next = new Set(prev);
             next.delete(code);
             return next;
+          });
+          setUltimaLeitura({
+            codigo: result.codigo || code,
+            servico: "Avulso",
+            status: "removido",
           });
         }
         if (result.totais) {
@@ -2264,7 +2269,10 @@ export default function LeituraColetasScreen() {
         const classified = classifyCodigo(c);
         if (!classified.ok || !classified.codigo) {
           playSound("error");
-          pushFeedback("erro", !classified.ok ? classified.motivo : "Código inválido");
+          pushFeedback(
+            "erro",
+            !classified.ok ? classified.motivo || "Código inválido" : "Código inválido"
+          );
           return;
         }
         const codigoNorm = String(classified.codigo).trim().toUpperCase();
@@ -3099,7 +3107,9 @@ export default function LeituraColetasScreen() {
                       ? " · Erro"
                       : ultimaLeitura.status === "pendente"
                         ? " · Enviando"
-                        : ""}
+                        : ultimaLeitura.status === "removido"
+                          ? " · Leitura removida"
+                          : ""}
               </Text>
             </>
           ) : (
@@ -3309,7 +3319,9 @@ export default function LeituraColetasScreen() {
                               ? "Erro"
                               : ultimaLeitura.status === "pendente"
                                 ? "Enviando"
-                                : ultimaLeitura.servico}
+                                : ultimaLeitura.status === "removido"
+                                  ? "Leitura removida"
+                                  : ultimaLeitura.servico}
                       </Text>
                     </Text>
                   ) : (
@@ -3322,7 +3334,12 @@ export default function LeituraColetasScreen() {
                       borderRadius: 10,
                       paddingVertical: 10,
                       paddingHorizontal: 12,
-                      backgroundColor: "rgba(220,53,69,0.92)",
+                      backgroundColor:
+                        modoRemocao.faixa?.tipo === "ok"
+                          ? "rgba(25,135,84,0.92)"
+                          : modoRemocao.faixa?.tipo === "erro"
+                            ? "rgba(220,53,69,0.92)"
+                            : "rgba(108,117,125,0.92)",
                     }}
                   >
                     <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
