@@ -21,6 +21,7 @@ import {
 import {
   createPhotoId,
   isColetaOutboxKind,
+  isColetaVolumeOutboxKind,
   type OutboxDeliveryAction,
 } from "./types";
 import { isOnline, subscribeNetworkStatus } from "./networkStatus";
@@ -48,6 +49,7 @@ import {
 /** Owner só-manual (ex.: Giro) não pode iniciar sync em modo leitura. */
 function metodoIniciarColeta(action: OutboxDeliveryAction): "codigo" | "coleta_manual" {
   if (action.kind === "coleta_leitura") return "codigo";
+  if (action.kind === "coleta_quantidades") return "coleta_manual";
   const user = useAuthStore.getState().currentUser;
   if (!permiteLeituraColeta(user) && permiteManualColeta(user)) {
     return "coleta_manual";
@@ -133,6 +135,25 @@ function isVolumeExistenteError(e: unknown): boolean {
   return false;
 }
 
+/** 409 do POST /manual quando o volume já existe (retry sem client_request_id match). */
+function isColetaManualJaLancadoError(e: unknown): boolean {
+  if (!axios.isAxiosError(e) || e.response?.status !== 409) return false;
+  if (isVolumeExistenteError(e)) return false;
+  const detail = e.response?.data?.detail;
+  const text =
+    typeof detail === "string"
+      ? detail
+      : detail && typeof detail === "object"
+        ? String(
+            (detail as { message?: string; mensagem?: string }).message ||
+              (detail as { mensagem?: string }).mensagem ||
+              (detail as { code?: string }).code ||
+              ""
+          )
+        : "";
+  return /já lançou|ja lancou|use editar/i.test(text);
+}
+
 /** 409 que realmente significa “já finalizado / sem volume já aplicado”. */
 function isColetaFinalizarIdempotentError(e: unknown): boolean {
   if (!axios.isAxiosError(e) || e.response?.status !== 409) return false;
@@ -160,7 +181,13 @@ function isColetaLoteEmAndamentoError(e: unknown): boolean {
 }
 
 function isColetaKindOrder(kind: OutboxDeliveryAction["kind"]): number {
-  if (kind === "coleta_leitura" || kind === "coleta_avulso") return 0;
+  if (
+    kind === "coleta_leitura" ||
+    kind === "coleta_avulso" ||
+    kind === "coleta_quantidades"
+  ) {
+    return 0;
+  }
   if (kind === "coleta_finalizar") return 1;
   return 2;
 }
@@ -419,18 +446,66 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
     await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
       idExecucao: idExecucao || prev.idExecucao,
     });
-  } else if (current.kind === "coleta_finalizar") {
-    if (current.finalizarModo === "sem_volume") {
-      try {
-        await lancarColetaManualOperacional({
+  } else if (current.kind === "coleta_quantidades") {
+    const q = current.quantidades;
+    if (!q) {
+      throw new Error("Ação de quantidades sem payload.");
+    }
+    try {
+      await lancarColetaManualOperacional(
+        {
           base_id: baseId,
           data_operacao: current.dataOperacao || "",
-          shopee: 0,
-          mercado_livre: 0,
-          avulso: 0,
-          sem_volume: true,
+          shopee: Math.max(0, Math.floor(Number(q.shopee) || 0)),
+          mercado_livre: Math.max(0, Math.floor(Number(q.mercado_livre) || 0)),
+          avulso: Math.max(0, Math.floor(Number(q.avulso) || 0)),
+          sem_volume: Boolean(q.sem_volume),
           origem_cliente: "mobile",
-        });
+          ...(q.acrescentar ? { acrescentar: true } : {}),
+          ...(q.g_categorias?.length ? { g_categorias: q.g_categorias } : {}),
+        },
+        { clientActionId: current.clientActionId }
+      );
+    } catch (e) {
+      if (isColetaManualJaLancadoError(e)) {
+        auditSync("sync_mark_already_finalized", current, "coleta_quantidades_409");
+      } else {
+        throw e;
+      }
+    }
+    const prev =
+      useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
+      emptyBaseLocalState();
+    await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+      idExecucao: idExecucao || prev.idExecucao,
+    });
+  } else if (current.kind === "coleta_finalizar") {
+    const volumePendente = (await loadManifest()).actions.some(
+      (a) =>
+        a.actionId !== current.actionId &&
+        a.baseId === baseId &&
+        isColetaVolumeOutboxKind(a.kind) &&
+        (a.state === "pending" || a.state === "syncing" || a.state === "failed")
+    );
+    if (volumePendente) {
+      throw new Error(
+        "Há pacotes desta base ainda não sincronizados. Aguarde o envio ou toque em Tentar de novo antes de finalizar."
+      );
+    }
+    if (current.finalizarModo === "sem_volume") {
+      try {
+        await lancarColetaManualOperacional(
+          {
+            base_id: baseId,
+            data_operacao: current.dataOperacao || "",
+            shopee: 0,
+            mercado_livre: 0,
+            avulso: 0,
+            sem_volume: true,
+            origem_cliente: "mobile",
+          },
+          { clientActionId: current.clientActionId }
+        );
       } catch (e) {
         if (isVolumeExistenteError(e)) {
           await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
@@ -440,7 +515,7 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
           auditSync("sync_volume_existente", current, "coleta_sem_volume_volume_existente");
           throw e;
         }
-        if (isColetaFinalizarIdempotentError(e)) {
+        if (isColetaManualJaLancadoError(e) || isColetaFinalizarIdempotentError(e)) {
           auditSync("sync_mark_already_finalized", current, "coleta_sem_volume_409");
         } else {
           throw e;
@@ -808,7 +883,26 @@ export async function processOutboxQueue(): Promise<void> {
           }),
         ]);
       } catch (e) {
-        const msg = errorMessage(e);
+        let msg = errorMessage(e);
+        if (
+          action.kind === "coleta_finalizar" &&
+          /registre|ao menos um pacote|sem pacote|participante/i.test(msg)
+        ) {
+          const baseId = action.baseId ?? 0;
+          const localTotal =
+            useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
+              ?.totaisLocais?.total ?? 0;
+          const volumeIssue = (await loadManifest()).actions.some(
+            (a) =>
+              a.baseId === baseId &&
+              isColetaVolumeOutboxKind(a.kind) &&
+              a.state !== "done"
+          );
+          if (localTotal > 0 || volumeIssue) {
+            msg =
+              "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
+          }
+        }
         // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
         const latest = (await loadActionSnapshot(action.actionId)) ?? action;
         const permanent = isPermanentSyncError(e);

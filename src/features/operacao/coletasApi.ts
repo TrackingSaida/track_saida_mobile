@@ -512,12 +512,33 @@ export interface ColetaManualOperacionalPayload {
   acrescentar?: boolean;
   /** Pacotes grandes por categoria e serviço (ml = Mercado Livre/Flex). */
   g_categorias?: Array<{ categoria_g_id: number; shopee: number; ml: number; avulso: number }>;
+  /** Idempotência no backend (`/manual` deduplica por body, não pelo header). */
+  client_request_id?: string | null;
 }
 
 export async function lancarColetaManualOperacional(
-  payload: ColetaManualOperacionalPayload
+  payload: ColetaManualOperacionalPayload,
+  opts?: { clientActionId?: string | null }
 ): Promise<unknown> {
-  const { data } = await client.post("/coletas/operacionais/manual", payload);
+  const fromOpt =
+    opts?.clientActionId && String(opts.clientActionId).trim()
+      ? String(opts.clientActionId).trim()
+      : "";
+  const fromBody =
+    payload.client_request_id && String(payload.client_request_id).trim()
+      ? String(payload.client_request_id).trim()
+      : "";
+  const clientRequestId = fromOpt || fromBody;
+  const body: ColetaManualOperacionalPayload = {
+    ...payload,
+    ...(clientRequestId.length >= 8 ? { client_request_id: clientRequestId } : {}),
+  };
+  const headers = clientRequestId
+    ? { "X-Client-Action-Id": clientRequestId }
+    : undefined;
+  const { data } = await client.post("/coletas/operacionais/manual", body, {
+    ...(headers ? { headers } : {}),
+  });
   return data;
 }
 

@@ -49,7 +49,6 @@ import {
   iniciarColetaOperacional,
   liberarParticipacaoColeta,
   lancarAvulsoColeta,
-  lancarColetaManualOperacional,
   obterConfigColetaOperacional,
   type ColetaOperacionalConfig,
   type ServicoColeta,
@@ -60,9 +59,12 @@ import { listarBasesAtivas, type BaseItem } from "../basesApi";
 import { schemaCamposAvulso, type AvulsoCampoSchema } from "../saidasApi";
 import { isOnline } from "../../../services/outbox/networkStatus";
 import {
+  baseTemVolumeColetaPendente,
   enqueueColetaAvulso,
   enqueueColetaFinalizar,
   enqueueColetaLeitura,
+  enqueueColetaQuantidades,
+  mensagemErroVolumeColetaPendente,
 } from "../../../services/outbox/coletaOutboxService";
 import {
   emptyBaseLocalState,
@@ -1750,14 +1752,16 @@ export default function LeituraColetasScreen() {
     }
     setLoading(true);
     try {
-      await lancarColetaManualOperacional({
-        base_id: baseSelecionada.id_base,
-        data_operacao: dataOperacao,
-        ...valores,
-        sem_volume: semVolume,
-        origem_cliente: "mobile",
-        ...(acrescentar ? { acrescentar: true } : {}),
-        ...(gCategorias.length ? { g_categorias: gCategorias } : {}),
+      await enqueueColetaQuantidades({
+        baseId: baseSelecionada.id_base,
+        baseNome: baseSelecionada.base || base.trim(),
+        dataOperacao,
+        quantidades: {
+          ...valores,
+          sem_volume: semVolume,
+          ...(acrescentar ? { acrescentar: true } : {}),
+          ...(gCategorias.length ? { g_categorias: gCategorias } : {}),
+        },
       });
       setQuantidadesVisible(false);
       setQuantidadeShopee("0");
@@ -1767,7 +1771,13 @@ export default function LeituraColetasScreen() {
       setManualAcrescentar(false);
       playSound("success");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      pushFeedback("sucesso", acrescentar ? "Quantidades acrescentadas." : "Quantidades registradas com sucesso.");
+      const offlineHint = (await isOnline())
+        ? ""
+        : " Será enviado ao sincronizar.";
+      pushFeedback(
+        "sucesso",
+        (acrescentar ? "Quantidades acrescentadas." : "Quantidades registradas.") + offlineHint
+      );
       void carregarSituacao();
       if (baseSelecionada?.id_base) {
         void carregarResumoBase(baseSelecionada.id_base);
@@ -1782,6 +1792,7 @@ export default function LeituraColetasScreen() {
       setLoading(false);
     }
   }, [
+    base,
     baseJaTemVolumeConhecido,
     baseSelecionada,
     carregarResumoBase,
@@ -1905,6 +1916,14 @@ export default function LeituraColetasScreen() {
           return;
         }
       }
+    }
+    if (baseTemVolumeColetaPendente(baseId)) {
+      Alert.alert(
+        "Aguarde a sincronização",
+        mensagemErroVolumeColetaPendente(baseId) ||
+          "Há pacotes aguardando envio nesta base. Sincronize antes de finalizar."
+      );
+      return;
     }
     setLoading(true);
     try {
