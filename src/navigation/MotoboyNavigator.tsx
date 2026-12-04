@@ -28,6 +28,7 @@ import HomeResumoDetalheScreen from "../features/home/screens/HomeResumoDetalheS
 import LeituraColetasScreen from "../features/operacao/screens/LeituraColetasScreen";
 import LeiturasColetaScreen from "../features/operacao/screens/LeiturasColetaScreen";
 import LeituraEntradasScreen from "../features/operacao/screens/LeituraEntradasScreen";
+import LeiturasSessaoScreen from "../features/operacao/screens/LeiturasSessaoScreen";
 import ConsultarColetasScreen from "../features/operacao/screens/ConsultarColetasScreen";
 import MeusDadosScreen from "../screens/MeusDadosScreen";
 import ConfiguracoesScreen from "../screens/ConfiguracoesScreen";
@@ -206,6 +207,7 @@ export default function MotoboyRootNavigator({ onLogout }: { onLogout: () => Pro
       <RootStack.Screen name="LeituraColetas" component={LeituraColetasScreen} />
       <RootStack.Screen name="LeiturasColeta" component={LeiturasColetaScreen} />
       <RootStack.Screen name="LeituraEntradas" component={LeituraEntradasScreen} />
+      <RootStack.Screen name="LeiturasEntrada" component={LeiturasSessaoScreen} />
       <RootStack.Screen name="ConsultarColetas" component={ConsultarColetasScreen} />
       <RootStack.Screen name="EntregaDetail" component={EntregaDetailScreen} />
       <RootStack.Screen name="ResumoDetalhe" component={HomeResumoDetalheScreen} />

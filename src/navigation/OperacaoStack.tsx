@@ -6,6 +6,7 @@ import LeituraColetasScreen from "../features/operacao/screens/LeituraColetasScr
 import LeiturasColetaScreen from "../features/operacao/screens/LeiturasColetaScreen";
 import ConsultarColetasScreen from "../features/operacao/screens/ConsultarColetasScreen";
 import LeituraEntradasScreen from "../features/operacao/screens/LeituraEntradasScreen";
+import LeiturasSessaoScreen from "../features/operacao/screens/LeiturasSessaoScreen";
 import ConferenciaSaidaScreen from "../features/operacao/screens/ConferenciaSaidaScreen";
 import SaidasPorMotoboyScreen from "../features/operacao/screens/SaidasPorMotoboyScreen";
 import type { OperacaoStackParamList } from "./staffStackTypes";
@@ -31,6 +32,8 @@ export default function OperacaoStack() {
       <Stack.Screen name="LeiturasColeta" component={LeiturasColetaScreen} options={{ headerShown: false }} />
       <Stack.Screen name="ConsultarColetas" component={ConsultarColetasScreen} options={{ headerShown: false }} />
       <Stack.Screen name="LeituraEntradas" component={LeituraEntradasScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="LeiturasEntrada" component={LeiturasSessaoScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="LeiturasSaida" component={LeiturasSessaoScreen} options={{ headerShown: false }} />
       <Stack.Screen name="ConferenciaSaida" component={ConferenciaSaidaScreen} options={{ headerShown: false }} />
       <Stack.Screen name="SaidasPorMotoboy" component={SaidasPorMotoboyScreen} options={{ headerShown: false }} />
     </Stack.Navigator>

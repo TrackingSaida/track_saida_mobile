@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import type { BarcodeScanningResult } from "expo-camera";
 import type { AxiosError } from "axios";
@@ -58,8 +59,7 @@ import { classifyCodigoParaOperacao, inferServicoSaida } from "../parseCodigoQr"
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
 import AvulsoSelecionarModal from "../components/AvulsoSelecionarModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
-import { useModoRemoverLeitura } from "../hooks/useModoRemoverLeitura";
-import { confirmarERemoverLeituraPorId, mensagemErroRemocao } from "../leiturasRemocaoApi";
+import { prepareLeiturasSessaoLista } from "../leiturasSessaoListaStore";
 import {
   staffSessionTemPendenciaConfirmacao,
   useStaffScanSessionStore,
@@ -340,7 +340,7 @@ function coresFeedbackMain(tipo: FeedbackTipo, colors: ReturnType<typeof useThem
 }
 
 export default function LeituraSaidasScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<OperacaoStackParamList>>();
   const route = useRoute<RouteProp<OperacaoStackParamList, "LeituraSaidas">>();
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -367,43 +367,10 @@ export default function LeituraSaidasScreen() {
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
   const [avulsoSelecionarVisible, setAvulsoSelecionarVisible] = useState(false);
   const holdScannerCamera = avulsoModalVisible || avulsoSelecionarVisible || photoCaptureActive;
-  const [listaExpandida, setListaExpandida] = useState(false);
   const [opcoesCameraAbertas, setOpcoesCameraAbertas] = useState(false);
-  const [removendoId, setRemovendoId] = useState<number | null>(null);
   const [feedbackVisual, setFeedbackVisual] = useState<FeedbackVisual | null>(null);
   const recuperarSessaoAposRemocaoRef = useRef<(id: number) => void>(() => undefined);
-  const modoRemocao = useModoRemoverLeitura(
-    { fluxo: "saida", motoboyId: motoboyId ?? undefined },
-    {
-      onRemovido: (result) => {
-        const code = String(result.codigo || "").trim().toUpperCase();
-        setLeituras((prev) => {
-          const filtered = prev.filter((l) => {
-            if (result.id_saida && l.id_saida === result.id_saida) return false;
-            return String(l.codigo || "").trim().toUpperCase() !== code;
-          });
-          return [
-            ...filtered,
-            {
-              codigo: result.codigo || code,
-              servico: null,
-              entregador: motoboyNome || "",
-              motoboyId: motoboyId ?? 0,
-              status: "removido" as const,
-            },
-          ];
-        });
-        setFeedbackVisual({
-          tipo: "sucesso",
-          mensagem: "Leitura removida",
-          codigo: result.codigo || code,
-        });
-        if (motoboyId) recuperarSessaoAposRemocaoRef.current(motoboyId);
-      },
-      playOk: () => playSound("success"),
-      playErr: () => playSound("error"),
-    }
-  );
+  const cameraPausadaPorLeituras = useRef(false);
   /** Resumo confirmado do dia por motoboy (persiste ao trocar e voltar). */
   const [confirmadoPorMotoboy, setConfirmadoPorMotoboy] = useState<
     Record<number, ConfirmadoMotoboyResumo>
@@ -783,11 +750,22 @@ export default function LeituraSaidasScreen() {
           color: "rgba(255,255,255,0.88)",
           fontWeight: "600",
         },
-        btnRemoverLeitura: {
-          backgroundColor: "#dc3545",
-          paddingVertical: 13,
+        btnLeiturasRemoverCard: {
+          marginTop: 14,
+          paddingVertical: 14,
+          paddingHorizontal: 16,
           borderRadius: 12,
+          borderWidth: 1,
+          borderColor: "#0F766E",
+          backgroundColor: "rgba(15,118,110,0.06)",
+          flexDirection: "row",
           alignItems: "center",
+          justifyContent: "space-between",
+        },
+        btnLeiturasRemoverCardText: {
+          fontSize: 15,
+          fontWeight: "700",
+          color: "#0F766E",
         },
         btnConfirmarLeitura: {
           marginTop: 14,
@@ -1052,6 +1030,19 @@ export default function LeituraSaidasScreen() {
         sessaoFinalizadaSnap.naoColetado > 0 ||
         !!sessaoFinalizadaSnap.ultima));
 
+  const leituraJaFinalizada =
+    conferenciaHabilitada && !pendenciaConfirmacao && sessaoFinalizadaSnap != null;
+
+  const leiturasRemoviveis = useMemo(
+    () =>
+      leiturasDoMotoboy.filter(
+        (l) => l.id_saida && (l.status === "sucesso" || l.status === "alterado")
+      ),
+    [leiturasDoMotoboy]
+  );
+
+  const totalLeiturasRemoviveis = leiturasRemoviveis.length;
+
   const confirmadoAtual: ConfirmadoMotoboyResumo | null =
     motoboyId != null ? confirmadoPorMotoboy[motoboyId] ?? null : null;
 
@@ -1188,19 +1179,80 @@ export default function LeituraSaidasScreen() {
     suppressAutoCameraRef.current = true;
     setModoManual(false);
     setCameraAtiva(false);
-    setListaExpandida(false);
     setOpcoesCameraAbertas(false);
-    modoRemocao.sairModoRemover();
-    // Garante Finalizar na pré-câmera após bip/avulso (sessão pode ter aberto na câmera).
     if (fluxoSessaoAtivo && motoboyId != null) {
       recuperarSessaoAposRemocaoRef.current(motoboyId);
     }
-  }, [fluxoSessaoAtivo, modoRemocao, motoboyId]);
+  }, [fluxoSessaoAtivo, motoboyId]);
 
   const abrirCameraExplicito = useCallback(() => {
     suppressAutoCameraRef.current = false;
     void ensurePermissionAndOpenCamera();
   }, [ensurePermissionAndOpenCamera]);
+
+  const abrirLeituras = useCallback(() => {
+    if (motoboyId == null || !motoboyNome) {
+      Alert.alert("Motoboy", "Selecione um motoboy para ver as leituras.");
+      return;
+    }
+    if (cameraAtiva) {
+      cameraPausadaPorLeituras.current = true;
+      setCameraAtiva(false);
+    }
+    prepareLeiturasSessaoLista(
+      {
+        fluxo: "saida",
+        titulo: "Leituras",
+        subtitulo: `${motoboyNome || "Motoboy"} · sessão`,
+        items: leiturasRemoviveis.map((l) => ({
+          id_saida: l.id_saida!,
+          codigo: textoCodigoLeitura(l),
+          servico: l.servico,
+          statusLabel: labelResumoStatus(l.status),
+        })),
+        motoboyId: motoboyId ?? undefined,
+      },
+      {
+        onRemovido: (event) => {
+          const code = String(event.codigo || "").trim().toUpperCase();
+          setLeituras((prev) =>
+            prev.filter((l) => {
+              if (l.id_saida === event.id_saida) return false;
+              return String(l.codigo || "").trim().toUpperCase() !== code;
+            })
+          );
+          setSessaoFinalizadaSnap((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              itens: prev.itens.filter((l) => {
+                if (l.id_saida === event.id_saida) return false;
+                return String(l.codigo || "").trim().toUpperCase() !== code;
+              }),
+            };
+          });
+          if (motoboyId) recuperarSessaoAposRemocaoRef.current(motoboyId);
+        },
+      }
+    );
+    navigation.navigate("LeiturasSaida");
+  }, [
+    cameraAtiva,
+    leiturasRemoviveis,
+    motoboyId,
+    motoboyNome,
+    navigation,
+  ]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (cameraPausadaPorLeituras.current) {
+        cameraPausadaPorLeituras.current = false;
+        setCameraAtiva(true);
+      }
+    }, [])
+  );
+
 
   const abrirLeitorFisico = useCallback(() => {
     suppressAutoCameraRef.current = false;
@@ -1484,14 +1536,6 @@ export default function LeituraSaidasScreen() {
       if (!c) return;
       const codeKey = String(c).trim().toUpperCase();
 
-      if (modoRemocao.modoRemover) {
-        await modoRemocao.processarCodigoRemocao(
-          codeKey,
-          origem === "manual" ? "manual" : "camera"
-        );
-        return;
-      }
-
       if (codigosLidosSessaoMotoboy.has(codeKey)) {
         if (shouldNotifyDuplicate(`sess:${motoboyId}:${codeKey}`)) {
           playSound("warn");
@@ -1759,7 +1803,7 @@ export default function LeituraSaidasScreen() {
         }, 400);
       }
     },
-    [codigosLidosSessaoMotoboy, leituras, motoboyId, motoboyNome, podeLerSaida, pushFeedback, bloquearSaidaSemColeta, modoRemocao]
+    [codigosLidosSessaoMotoboy, leituras, motoboyId, motoboyNome, podeLerSaida, pushFeedback, bloquearSaidaSemColeta]
   );
 
   const handleRegistrarManual = useCallback(async () => {
@@ -2250,18 +2294,18 @@ export default function LeituraSaidasScreen() {
                     : "Não há leitura em aberto para este motoboy."}
             </Text>
           ) : null}
-          {motoboySelecionadoOk && pendenciaConfirmacao && conferenciaHabilitada ? (
+          {motoboySelecionadoOk ? (
             <TouchableOpacity
-              style={[styles.btnConfirmarLeitura, confirmandoLeitura && styles.btnDisabled]}
-              onPress={() => void handleConfirmarLeitura()}
-              disabled={confirmandoLeitura}
-              accessibilityLabel="Finalizar leitura"
+              style={[styles.btnLeiturasRemoverCard, loading && { opacity: 0.7 }]}
+              onPress={abrirLeituras}
+              disabled={loading}
+              accessibilityRole="button"
+              accessibilityLabel={`Leituras ${totalLeiturasRemoviveis}, remover`}
             >
-              {confirmandoLeitura ? (
-                <ActivityIndicator color={colors.primaryContrast} />
-              ) : (
-                <Text style={styles.btnConfirmarLeituraText}>Finalizar leitura</Text>
-              )}
+              <Text style={styles.btnLeiturasRemoverCardText}>
+                Leituras ({totalLeiturasRemoviveis}) / Remover
+              </Text>
+              <Ionicons name="list-outline" size={20} color="#0F766E" />
             </TouchableOpacity>
           ) : null}
           <View
@@ -2372,6 +2416,15 @@ export default function LeituraSaidasScreen() {
             onScan={(codigo) => processarLeitura(codigo, "leitor")}
           >
             {feedbackVisual ? renderFeedbackStrip("main") : null}
+            <TouchableOpacity
+              style={[styles.btnAvulsoGhost, { marginTop: 12 }, loading && styles.btnDisabled]}
+              onPress={abrirLeituras}
+              disabled={loading}
+            >
+              <Text style={styles.btnAvulsoGhostText}>
+                Leituras ({totalLeiturasRemoviveis})
+              </Text>
+            </TouchableOpacity>
             {renderAvulsoAcoes({
               selectStyle: [styles.btnAvulsoFooter, loading && styles.btnDisabled],
               launchStyle: styles.linkManual,
@@ -2458,7 +2511,7 @@ export default function LeituraSaidasScreen() {
                     ...StyleSheet.absoluteFillObject,
                     justifyContent: "center",
                     alignItems: "center",
-                    paddingBottom: opcoesCameraAbertas || listaExpandida ? 200 : 120,
+                    paddingBottom: opcoesCameraAbertas ? 200 : 120,
                   }}
                   pointerEvents="none"
                 >
@@ -2500,132 +2553,43 @@ export default function LeituraSaidasScreen() {
                       <Text style={styles.cameraFooterStatus}>Aguardando primeiro código…</Text>
                     )}
                   </View>
-                  {modoRemocao.modoRemover ? (
-                    <View
-                      style={{
-                        borderRadius: 10,
-                        paddingVertical: 10,
-                        paddingHorizontal: 12,
-                        backgroundColor:
-                          modoRemocao.faixa?.tipo === "ok"
-                            ? "rgba(25,135,84,0.92)"
-                            : modoRemocao.faixa?.tipo === "erro"
-                              ? "rgba(220,53,69,0.92)"
-                              : "rgba(108,117,125,0.92)",
-                      }}
-                    >
-                      <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
-                        {modoRemocao.faixa?.texto || "Aponte para o código a remover"}
-                      </Text>
-                    </View>
-                  ) : null}
-                  <TouchableOpacity
-                    style={[styles.btnRemoverLeitura, (loading || !motoboyId) && styles.btnDisabled]}
-                    onPress={() => {
-                      if (modoRemocao.modoRemover) {
-                        modoRemocao.sairModoRemover();
-                        return;
-                      }
-                      setOpcoesCameraAbertas(false);
-                      modoRemocao.entrarModoRemover();
-                    }}
-                    disabled={loading || !motoboyId}
-                    accessibilityLabel={
-                      modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"
-                    }
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.btnAvulsoFooterText}>
-                      {modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"}
-                    </Text>
-                  </TouchableOpacity>
-                  {leiturasDoMotoboy.some((l) => l.status === "sucesso" && l.id_saida) ? (
+                  {conferenciaHabilitada ? (
                     <TouchableOpacity
-                      style={styles.btnAvulsoGhost}
-                      onPress={() => {
-                        setListaExpandida((v) => !v);
-                        if (!listaExpandida) setOpcoesCameraAbertas(false);
-                      }}
+                      style={[
+                        styles.btnConfirmarLeitura,
+                        (confirmandoLeitura || leituraJaFinalizada || !pendenciaConfirmacao) &&
+                          styles.btnDisabled,
+                      ]}
+                      onPress={() => void handleConfirmarLeitura()}
+                      disabled={confirmandoLeitura || leituraJaFinalizada || !pendenciaConfirmacao}
                       accessibilityLabel={
-                        listaExpandida
-                          ? "Ocultar lista"
-                          : `Ver lista com ${leiturasDoMotoboy.filter((l) => l.status === "sucesso").length} itens`
+                        leituraJaFinalizada ? "Leitura finalizada" : "Finalizar leitura"
                       }
+                      accessibilityRole="button"
                     >
-                      <Text style={styles.btnAvulsoGhostText}>
-                        {listaExpandida
-                          ? "Ocultar lista"
-                          : `Ver lista (${leiturasDoMotoboy.filter((l) => l.status === "sucesso").length})`}
-                      </Text>
+                      {confirmandoLeitura ? (
+                        <ActivityIndicator color={colors.primaryContrast} />
+                      ) : (
+                        <Text style={styles.btnConfirmarLeituraText}>
+                          {leituraJaFinalizada ? "Leitura finalizada" : "Finalizar leitura"}
+                        </Text>
+                      )}
                     </TouchableOpacity>
                   ) : null}
-                  {listaExpandida ? (
-                    <ScrollView style={{ maxHeight: 140 }}>
-                      {leiturasDoMotoboy
-                        .filter((l) => l.status === "sucesso" && l.id_saida)
-                        .slice()
-                        .reverse()
-                        .map((item) => (
-                          <View
-                            key={`${item.id_saida}-${item.codigo}`}
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              paddingVertical: 8,
-                              borderBottomWidth: StyleSheet.hairlineWidth,
-                              borderBottomColor: "rgba(255,255,255,0.25)",
-                            }}
-                          >
-                            <Text style={{ color: "#fff", flex: 1 }} numberOfLines={1}>
-                              {textoCodigoLeitura(item)}
-                            </Text>
-                            <TouchableOpacity
-                              disabled={removendoId === item.id_saida}
-                              onPress={() => {
-                                if (!item.id_saida) return;
-                                void (async () => {
-                                  setRemovendoId(item.id_saida!);
-                                  try {
-                                    const result = await confirmarERemoverLeituraPorId(
-                                      item.id_saida!,
-                                      item.codigo
-                                    );
-                                    if (result) {
-                                      setLeituras((prev) =>
-                                        prev.filter((l) => l.id_saida !== item.id_saida)
-                                      );
-                                      if (motoboyId) void recuperarSessaoDoServidor(motoboyId);
-                                    }
-                                  } finally {
-                                    setRemovendoId(null);
-                                  }
-                                })();
-                              }}
-                              style={{
-                                paddingHorizontal: 12,
-                                paddingVertical: 6,
-                                minHeight: 32,
-                                borderRadius: 6,
-                                backgroundColor: "rgba(220,53,69,0.85)",
-                              }}
-                            >
-                              {removendoId === item.id_saida ? (
-                                <ActivityIndicator color="#fff" size="small" />
-                              ) : (
-                                <Text style={{ color: "#fff", fontWeight: "600" }}>Remover</Text>
-                              )}
-                            </TouchableOpacity>
-                          </View>
-                        ))}
-                    </ScrollView>
-                  ) : null}
+                  <TouchableOpacity
+                    style={[styles.btnAvulsoGhost, loading && styles.btnDisabled]}
+                    onPress={abrirLeituras}
+                    disabled={loading}
+                    accessibilityLabel={`Leituras ${totalLeiturasRemoviveis}`}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.btnAvulsoGhostText}>
+                      Leituras ({totalLeiturasRemoviveis})
+                    </Text>
+                  </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.cameraMaisOpcoesToggle}
-                    onPress={() => {
-                      setOpcoesCameraAbertas((v) => !v);
-                      if (!opcoesCameraAbertas) setListaExpandida(false);
-                    }}
+                    onPress={() => setOpcoesCameraAbertas((v) => !v)}
                     accessibilityLabel={
                       opcoesCameraAbertas ? "Ocultar mais opções" : "Mostrar mais opções"
                     }

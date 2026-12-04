@@ -86,7 +86,6 @@ import { listarCategoriasG, type CategoriaG } from "../pacoteGApi";
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
 import { classifyCodigoParaOperacao, type ClassifyCodigoOperacaoResult } from "../parseCodigoQr";
-import { useModoRemoverLeitura } from "../hooks/useModoRemoverLeitura";
 import {
   getNavigationOptions,
   openNavigationByAddress,
@@ -861,6 +860,34 @@ export default function LeituraColetasScreen() {
           fontSize: 16,
           fontWeight: "800",
         },
+        btnFinalizarCamera: {
+          backgroundColor: "#198754",
+          paddingVertical: 13,
+          borderRadius: 12,
+          alignItems: "center",
+        },
+        btnFinalizarCameraText: {
+          color: "#fff",
+          fontSize: 15,
+          fontWeight: "800",
+        },
+        btnLeiturasRemoverCard: {
+          marginTop: 14,
+          paddingVertical: 14,
+          paddingHorizontal: 16,
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: "#0F766E",
+          backgroundColor: "rgba(15,118,110,0.06)",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+        },
+        btnLeiturasRemoverCardText: {
+          fontSize: 15,
+          fontWeight: "700",
+          color: "#0F766E",
+        },
         linkManualWhite: { paddingVertical: 8, alignItems: "center" },
         linkManualTextWhite: { fontSize: 14, color: "rgba(255,255,255,0.92)" },
         permissionText: {
@@ -922,41 +949,6 @@ export default function LeituraColetasScreen() {
     () => bases.find((b) => b.base === base) ?? null,
     [bases, base]
   );
-  const modoRemocao = useModoRemoverLeitura(
-    {
-      fluxo: "coleta",
-      baseId: baseSelecionada?.id_base,
-      base: baseSelecionada?.base,
-      dataOperacao,
-    },
-    {
-      onRemovido: (result) => {
-        const code = String(result.codigo || "").trim().toUpperCase();
-        if (code) {
-          setCodigosSessao((prev) => {
-            const next = new Set(prev);
-            next.delete(code);
-            return next;
-          });
-          setUltimaLeitura({
-            codigo: result.codigo || code,
-            servico: "Avulso",
-            status: "removido",
-          });
-        }
-        if (result.totais) {
-          setTotaisColeta({
-            total: Number(result.totais.total || 0),
-            shopee: Number(result.totais.shopee || 0),
-            mercado_livre: Number(result.totais.mercado_livre || 0),
-            avulso: Number(result.totais.avulso || 0),
-          });
-        }
-      },
-      playOk: () => playSound("success"),
-      playErr: () => playSound("error"),
-    }
-  );
   const basesParaPicker = useMemo(
     () => basesParaSeletorColeta(bases, situacaoPorBaseId, situacaoPorNome, base, dataOperacao),
     [bases, situacaoPorBaseId, situacaoPorNome, base, dataOperacao]
@@ -989,6 +981,8 @@ export default function LeituraColetasScreen() {
 
   const situacaoSelecionadaRef = React.useRef(situacaoSelecionada);
   situacaoSelecionadaRef.current = situacaoSelecionada;
+  const baseSelecionadaRef = React.useRef(baseSelecionada);
+  baseSelecionadaRef.current = baseSelecionada;
 
   const podeVoltarPendente = useMemo(() => {
     if (!situacaoSelecionada?.participando || currentUserId == null || !situacaoSelecionada.id_execucao) {
@@ -1001,6 +995,14 @@ export default function LeituraColetasScreen() {
     return (meu.total ?? 0) <= 0 && !Boolean(meu.sem_volume);
   }, [currentUserId, situacaoSelecionada]);
 
+  /** Fecha câmera/modos sem limpar base, totais nem última leitura. */
+  const fecharModosLeitura = useCallback(() => {
+    setCameraAtiva(false);
+    setModoManual(false);
+    setModoLeitorFisico(false);
+    setOpcoesCameraAbertas(false);
+  }, []);
+
   const limparSelecaoLocal = useCallback(() => {
     // Zera o ref na hora para o cleanup do blur não reenviar DELETE.
     situacaoSelecionadaRef.current = null;
@@ -1008,11 +1010,8 @@ export default function LeituraColetasScreen() {
     setTotaisColeta(TOTAIS_VAZIOS);
     setUltimaLeitura(null);
     setCodigosSessao(new Set());
-    setCameraAtiva(false);
-    setModoManual(false);
-    setModoLeitorFisico(false);
-    modoRemocao.sairModoRemover();
-  }, [modoRemocao]);
+    fecharModosLeitura();
+  }, [fecharModosLeitura]);
 
   const aplicarSituacaoItens = useCallback(
     (itens: SituacaoBaseColeta[], estadoPorBaseId?: ColetaDaySnapshot["estadoPorBaseId"]) => {
@@ -1269,6 +1268,27 @@ export default function LeituraColetasScreen() {
     void carregarResumoBase(baseSelecionada.id_base);
   }, [baseSelecionada?.id_base, carregarResumoBase, dataOperacao]);
 
+  // Totais vindos da lista de leituras após remoção.
+  React.useEffect(() => {
+    const params =
+      "params" in route
+        ? (route.params as
+            | {
+                totaisRefresh?: {
+                  total: number;
+                  shopee: number;
+                  mercado_livre: number;
+                  avulso: number;
+                };
+              }
+            | undefined)
+        : undefined;
+    const totais = params?.totaisRefresh;
+    if (!totais) return;
+    aplicarTotais(totais);
+    navigation.setParams({ totaisRefresh: undefined } as never);
+  }, [aplicarTotais, navigation, route]);
+
   const carregarBases = useCallback(async () => {
     setCarregandoBases(true);
     try {
@@ -1369,6 +1389,8 @@ export default function LeituraColetasScreen() {
   carregarConfigRef.current = carregarConfig;
   const carregarSituacaoRef = useRef(carregarSituacao);
   carregarSituacaoRef.current = carregarSituacao;
+  const carregarResumoBaseRef = useRef(carregarResumoBase);
+  carregarResumoBaseRef.current = carregarResumoBase;
   const liberarParticipacaoVaziaAtualRef = useRef(liberarParticipacaoVaziaAtual);
   liberarParticipacaoVaziaAtualRef.current = liberarParticipacaoVaziaAtual;
   const ownerTipoBaseRef = useRef(ownerTipoBase);
@@ -1406,6 +1428,10 @@ export default function LeituraColetasScreen() {
       if (cameraPausadaPorLeituras.current) {
         cameraPausadaPorLeituras.current = false;
         setCameraAtiva(true);
+      }
+      const baseIdFocus = baseSelecionadaRef.current?.id_base;
+      if (baseIdFocus) {
+        void carregarResumoBaseRef.current(baseIdFocus);
       }
       return () => {
         // Só ao sair da tela: se não houve lançamento, base volta a Pendente.
@@ -1663,6 +1689,39 @@ export default function LeituraColetasScreen() {
 
   const resumo = totaisColeta;
   const codigosLidosSessao = codigosSessao;
+  const coletaJaFinalizada =
+    situacaoSelecionada?.status === "coletado" || situacaoSelecionada?.status === "sem_volume";
+
+  const pedirAcrescentarSeNecessario = useCallback((): Promise<boolean> => {
+    if (!coletaJaFinalizada || manualAcrescentar) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      Alert.alert(
+        `${entidadeLabel} já finalizada`,
+        "Deseja acrescentar pacotes?",
+        [
+          { text: "Não", style: "cancel", onPress: () => resolve(false) },
+          {
+            text: "Sim, acrescentar",
+            onPress: () => {
+              void (async () => {
+                const baseId = baseSelecionada?.id_base;
+                if (baseId != null) {
+                  const localEstado =
+                    useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId];
+                  await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+                    ...(localEstado || emptyBaseLocalState()),
+                    finalizadaLocal: false,
+                  });
+                }
+                setManualAcrescentar(true);
+                resolve(true);
+              })();
+            },
+          },
+        ]
+      );
+    });
+  }, [baseSelecionada?.id_base, coletaJaFinalizada, entidadeLabel, manualAcrescentar]);
 
   const garantirColetaIniciada = useCallback(async () => {
     if (!baseSelecionada) return false;
@@ -1720,6 +1779,8 @@ export default function LeituraColetasScreen() {
     }
     const ok = await garantirColetaIniciada();
     if (!ok) return;
+    const podeAcrescentar = await pedirAcrescentarSeNecessario();
+    if (!podeAcrescentar) return;
     if (!permission) {
       const { granted } = await requestPermission();
       if (!granted) return;
@@ -1742,6 +1803,7 @@ export default function LeituraColetasScreen() {
     entidadeArticle,
     garantirColetaIniciada,
     ownerTipoBase,
+    pedirAcrescentarSeNecessario,
     permission,
     requestPermission,
   ]);
@@ -1757,6 +1819,8 @@ export default function LeituraColetasScreen() {
     if (!podeLerColeta || ignorarColeta) return;
     const ok = await garantirColetaIniciada();
     if (!ok) return;
+    const podeAcrescentar = await pedirAcrescentarSeNecessario();
+    if (!podeAcrescentar) return;
     setModoLeitorFisico(true);
     setModoManual(false);
     setCameraAtiva(true);
@@ -1768,6 +1832,7 @@ export default function LeituraColetasScreen() {
     garantirColetaIniciada,
     ignorarColeta,
     ownerTipoBase,
+    pedirAcrescentarSeNecessario,
     podeLerColeta,
   ]);
 
@@ -1781,6 +1846,8 @@ export default function LeituraColetasScreen() {
     }
     const ok = await garantirColetaIniciada();
     if (!ok) return;
+    const podeAcrescentar = await pedirAcrescentarSeNecessario();
+    if (!podeAcrescentar) return;
     if (!manualAcrescentar) {
       setManualAcrescentar(isRetroativo && totaisColeta.total > 0);
     }
@@ -1801,6 +1868,7 @@ export default function LeituraColetasScreen() {
     isRetroativo,
     manualAcrescentar,
     ownerTipoBase,
+    pedirAcrescentarSeNecessario,
     podeDefinirTamanho,
     totaisColeta.total,
   ]);
@@ -2070,7 +2138,8 @@ export default function LeituraColetasScreen() {
       playSound("success");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       pushFeedback("sucesso", "Coleta finalizada. Será enviada ao sincronizar.");
-      limparSelecaoLocal();
+      // Mantém base + resumo para o usuário ver a coleta atual (troca de base é manual).
+      fecharModosLeitura();
       setSituacaoPorBaseId((prev) => {
         const atual = prev[baseId];
         if (!atual) return prev;
@@ -2097,7 +2166,7 @@ export default function LeituraColetasScreen() {
     dataOperacao,
     entidadeArticle,
     entidadeLabelLower,
-    limparSelecaoLocal,
+    fecharModosLeitura,
     pushFeedback,
     situacaoSelecionada,
     totaisColeta.total,
@@ -2147,7 +2216,6 @@ export default function LeituraColetasScreen() {
   const handleVoltarComPendencia = useCallback(() => {
     const fechar = () => {
       setCameraAtiva(false);
-      modoRemocao.sairModoRemover();
     };
     const emColetaComVolume =
       situacaoSelecionada?.status === "em_coleta" &&
@@ -2173,7 +2241,7 @@ export default function LeituraColetasScreen() {
         onPress: () => void handleFinalizarColeta(),
       },
     ]);
-  }, [currentUserId, handleFinalizarColeta, modoRemocao, situacaoSelecionada, totaisColeta.total]);
+  }, [currentUserId, handleFinalizarColeta, situacaoSelecionada, totaisColeta.total]);
 
   const handleHeaderBack = useCallback(() => {
     if (cameraAtiva) {
@@ -2255,33 +2323,12 @@ export default function LeituraColetasScreen() {
         return;
       }
 
+      const podeAcrescentar = await pedirAcrescentarSeNecessario();
+      if (!podeAcrescentar) return;
+
       const c = String(raw || "").trim();
       if (!c || scanLocked.current) return;
       const codeKey = c.toUpperCase();
-      if (modoRemocao.modoRemover) {
-        if (!baseSelecionada?.id_base) {
-          Alert.alert(
-            `${entidadeLabel} obrigatóri${ownerTipoBase ? "o" : "a"}`,
-            `Selecione ${entidadeArticle} ${entidadeLabelLower} para remover leituras.`
-          );
-          return;
-        }
-        const classified = classifyCodigo(c);
-        if (!classified.ok || !classified.codigo) {
-          playSound("error");
-          pushFeedback(
-            "erro",
-            !classified.ok ? classified.motivo || "Código inválido" : "Código inválido"
-          );
-          return;
-        }
-        const codigoNorm = String(classified.codigo).trim().toUpperCase();
-        await modoRemocao.processarCodigoRemocao(
-          codigoNorm,
-          origem === "manual" ? "manual" : "camera"
-        );
-        return;
-      }
       if (codigosLidosSessao.has(codeKey)) {
         if (shouldNotifyDuplicate(`sess:${codeKey}`)) {
           playSound("warn");
@@ -2414,9 +2461,9 @@ export default function LeituraColetasScreen() {
       entidadeArticle,
       ignorarColeta,
       ownerTipoBase,
+      pedirAcrescentarSeNecessario,
       podeLerColeta,
       pushFeedback,
-      modoRemocao,
     ]
   );
 
@@ -2560,7 +2607,6 @@ export default function LeituraColetasScreen() {
     if (cameraAtiva) {
       cameraPausadaPorLeituras.current = true;
       setCameraAtiva(false);
-      modoRemocao.sairModoRemover();
     }
     navigation.navigate("LeiturasColeta", {
       baseId: baseSelecionada.id_base,
@@ -2574,7 +2620,6 @@ export default function LeituraColetasScreen() {
     entidadeArticle,
     entidadeLabel,
     entidadeLabelLower,
-    modoRemocao,
     navigation,
     ownerTipoBase,
   ]);
@@ -3116,30 +3161,17 @@ export default function LeituraColetasScreen() {
             <Text style={styles.ultimaLeituraSub}>Aguardando leitura nesta base</Text>
           )}
         </View>
-        {baseSelecionadaOk && !ignorarColeta ? (
-          <TouchableOpacity
-            style={[styles.btnFinalizarColeta, loading && { opacity: 0.7 }]}
-            onPress={() => void handleFinalizarColeta()}
-            disabled={loading}
-            accessibilityRole="button"
-            accessibilityLabel="Finalizar coleta"
-          >
-            {loading ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.btnFinalizarColetaText}>Finalizar coleta</Text>
-            )}
-          </TouchableOpacity>
-        ) : null}
         {baseSelecionadaOk ? (
           <TouchableOpacity
-            style={[styles.baseCta, { marginTop: 14 }]}
+            style={[styles.btnLeiturasRemoverCard, loading && { opacity: 0.7 }]}
             onPress={abrirLeituras}
             disabled={loading}
             accessibilityRole="button"
-            accessibilityLabel={`Abrir leituras, ${resumo.total} pacotes`}
+            accessibilityLabel={`Leituras ${resumo.total}, remover`}
           >
-            <Text style={styles.baseCtaText}>Leituras ({resumo.total})</Text>
+            <Text style={styles.btnLeiturasRemoverCardText}>
+              Leituras ({resumo.total}) / Remover
+            </Text>
             <Ionicons name="list-outline" size={20} color="#0F766E" />
           </TouchableOpacity>
         ) : null}
@@ -3199,7 +3231,13 @@ export default function LeituraColetasScreen() {
             onScan={(codigo) => processarLeitura(codigo, "leitor")}
           >
             {feedbackVisual ? renderFeedbackStrip("main") : null}
-
+            <TouchableOpacity
+              style={[styles.btnOutline, { marginTop: 12 }]}
+              onPress={abrirLeituras}
+              disabled={loading}
+            >
+              <Text style={styles.btnTextOutline}>Leituras ({resumo.total})</Text>
+            </TouchableOpacity>
             {podeManual ? (
               <TouchableOpacity
                 style={styles.btnOutline}
@@ -3328,53 +3366,34 @@ export default function LeituraColetasScreen() {
                     <Text style={styles.cameraFooterStatus}>Aguardando primeiro código…</Text>
                   )}
                 </View>
-                {modoRemocao.modoRemover ? (
-                  <View
-                    style={{
-                      borderRadius: 10,
-                      paddingVertical: 10,
-                      paddingHorizontal: 12,
-                      backgroundColor:
-                        modoRemocao.faixa?.tipo === "ok"
-                          ? "rgba(25,135,84,0.92)"
-                          : modoRemocao.faixa?.tipo === "erro"
-                            ? "rgba(220,53,69,0.92)"
-                            : "rgba(108,117,125,0.92)",
-                    }}
-                  >
-                    <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
-                      {modoRemocao.faixa?.texto || "Aponte para o código a remover"}
-                    </Text>
-                  </View>
-                ) : null}
                 <TouchableOpacity
-                  style={[styles.btnRemoverLeitura, loading && { opacity: 0.7 }]}
-                  onPress={() => {
-                    if (modoRemocao.modoRemover) {
-                      modoRemocao.sairModoRemover();
-                      return;
-                    }
-                    setOpcoesCameraAbertas(false);
-                    modoRemocao.entrarModoRemover();
-                  }}
-                  disabled={loading}
-                  accessibilityLabel={
-                    modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"
-                  }
+                  style={[
+                    styles.btnFinalizarCamera,
+                    (loading || coletaJaFinalizada) && { opacity: 0.7 },
+                  ]}
+                  onPress={() => void handleFinalizarColeta()}
+                  disabled={loading || coletaJaFinalizada}
                   accessibilityRole="button"
+                  accessibilityLabel={
+                    coletaJaFinalizada ? "Coleta finalizada" : "Finalizar coleta"
+                  }
                 >
-                  <Text style={styles.btnAvulsoGhostText}>
-                    {modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"}
-                  </Text>
+                  {loading ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={styles.btnFinalizarCameraText}>
+                      {coletaJaFinalizada ? "Coleta finalizada" : "Finalizar coleta"}
+                    </Text>
+                  )}
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.btnAvulsoGhost}
                   onPress={abrirLeituras}
                   disabled={loading}
-                  accessibilityLabel="Ver leituras gravadas"
+                  accessibilityLabel={`Leituras ${resumo.total}`}
                 >
                   <Text style={styles.btnAvulsoGhostText}>
-                    Ver leituras ({resumo.total})
+                    Leituras ({resumo.total})
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -3405,7 +3424,7 @@ export default function LeituraColetasScreen() {
                             setAvulsoModalVisible(true);
                           })();
                         }}
-                        disabled={loading || modoRemocao.modoRemover}
+                        disabled={loading}
                         accessibilityLabel="Lançar avulso"
                       >
                         <Text style={styles.btnAvulsoGhostText}>Lançar avulso</Text>
