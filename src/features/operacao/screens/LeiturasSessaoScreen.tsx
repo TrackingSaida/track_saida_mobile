@@ -22,6 +22,7 @@ import {
   mensagemErroRemocao,
   removerLeituraPorCodigo,
 } from "../leiturasRemocaoApi";
+import { classifyCodigoParaOperacao } from "../parseCodigoQr";
 import {
   clearLeiturasSessaoLista,
   detachLeiturasSessaoListaSync,
@@ -188,6 +189,10 @@ export default function LeiturasSessaoScreen() {
             id_saida: result.id_saida || item.id_saida,
             codigo: result.codigo || item.codigo,
           });
+          Alert.alert(
+            "Leitura removida",
+            `Leitura removida com sucesso.\n${result.codigo || item.codigo}`
+          );
         }
       } finally {
         setRemovendoId(null);
@@ -197,8 +202,18 @@ export default function LeiturasSessaoScreen() {
 
   const confirmarRemoverPorCodigo = useCallback(
     (codigoRaw: string) => {
-      const codigo = String(codigoRaw || "").trim();
-      if (!codigo || scanBusy) return;
+      const raw = String(codigoRaw || "").trim();
+      if (!raw || scanBusy) return;
+      const classified = classifyCodigoParaOperacao(raw);
+      if (!classified.ok || !classified.codigo) {
+        scanLocked.current = false;
+        Alert.alert(
+          "Código não reconhecido",
+          !classified.ok ? classified.motivo : "Informe um código válido da etiqueta."
+        );
+        return;
+      }
+      const codigo = classified.codigo;
       Alert.alert(
         "Remover leitura",
         `Remover o código ${codigo}? Esta ação atualiza os totais da sessão.`,
@@ -229,6 +244,10 @@ export default function LeiturasSessaoScreen() {
                     codigo: result.codigo || codigo,
                   });
                   setScannerVisible(false);
+                  Alert.alert(
+                    "Leitura removida",
+                    `Leitura removida com sucesso.\n${result.codigo || codigo}`
+                  );
                 } catch (error) {
                   playSound("error");
                   Alert.alert("Não foi possível remover", mensagemErroRemocao(error));

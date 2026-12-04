@@ -22,6 +22,11 @@ function strField(item: SaidaListItem, key: string): string | null {
 
 export default function ConsultaCodigoCard({ item, onPress, compact = false }: Props) {
   const colors = useThemeColors();
+  const motivoSessao = strField(item, "motivo_sessao");
+  const statusLabel =
+    motivoSessao && String(item.status || "").toLowerCase().includes("erro")
+      ? motivoSessao
+      : statusVisualSaida(item.status as string).label;
   const sv = statusVisualSaida(item.status as string);
   const dataEntrada = typeof item.data === "string" ? item.data : null;
   const codigo = codigoExibicaoEntrega({
@@ -45,6 +50,7 @@ export default function ConsultaCodigoCard({ item, onPress, compact = false }: P
           marginBottom: 10,
         },
         meta: { fontSize: 13, color: colors.textSecondary, marginBottom: 4 },
+        motivo: { fontSize: 13, color: colors.danger, marginBottom: 6, fontWeight: "600" },
         footer: {
           flexDirection: "row",
           alignItems: "center",
@@ -62,13 +68,14 @@ export default function ConsultaCodigoCard({ item, onPress, compact = false }: P
       <EntregaCodigoHeader
         codigo={codigo || item.codigo}
         servico={item.servico}
-        exibicao={sv.label}
+        exibicao={motivoSessao ? "Erro" : statusLabel}
         data={dataEntrada}
         compact={compact}
         statusBadgeBg={sv.bg}
         statusBadgeFg={sv.fg}
         style={{ marginBottom: compact ? 8 : 10 }}
       />
+      {motivoSessao ? <Text style={styles.motivo}>{motivoSessao}</Text> : null}
       {item.is_grande && item.categoria_g_nome ? (
         <ChipTamanhoG nome={item.categoria_g_nome} style={{ marginBottom: 6 }} />
       ) : null}

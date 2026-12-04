@@ -413,10 +413,16 @@ export async function getAvulsoDetalhe(idSaida: number): Promise<AvulsoPendenteI
  */
 export async function lerSaidaAdmin(body: LerSaidaAdminBody): Promise<LerSaidaApiRow> {
   const { data } = await client.post<LerSaidaApiRow | { data?: LerSaidaApiRow }>("/saidas/ler", body);
-  if (data && typeof data === "object" && "data" in data) {
-    return (data as { data?: LerSaidaApiRow }).data ?? {};
+  // Resposta normal de /saidas/ler traz `data` = data operacional (YYYY-MM-DD).
+  // Só desembrulha envelope `{ data: row }` quando não há id_saida no topo.
+  if (data && typeof data === "object" && "id_saida" in data) {
+    return data as LerSaidaApiRow;
   }
-  return data as LerSaidaApiRow;
+  const nested = data && typeof data === "object" ? (data as { data?: unknown }).data : null;
+  if (nested && typeof nested === "object") {
+    return nested as LerSaidaApiRow;
+  }
+  return (data as LerSaidaApiRow) ?? {};
 }
 
 export async function lancarAvulso(body: LancarAvulsoBody): Promise<LancarAvulsoResult> {

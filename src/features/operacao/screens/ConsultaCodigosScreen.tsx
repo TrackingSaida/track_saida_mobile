@@ -739,7 +739,11 @@ export default function ConsultaCodigosScreen() {
   );
 
   const buscarCodigosSessao = useCallback(
-    async (codigos: string[], origem?: string) => {
+    async (
+      codigos: string[],
+      origem?: string,
+      itensSessao?: Array<{ codigo: string; servico?: string | null; motivo?: string | null }>
+    ) => {
       if (!podeLerSaida) {
         Alert.alert("Sem permissão", "Sem permissão para consultar saídas.");
         return;
@@ -755,6 +759,15 @@ export default function ConsultaCodigosScreen() {
       setForcedRange(null);
       try {
         const unique = uniqueCodigosUpper(codigos);
+        const metaByCode = new Map<
+          string,
+          { servico?: string | null; motivo?: string | null }
+        >();
+        for (const item of itensSessao || []) {
+          const code = String(item.codigo || "").trim().toUpperCase();
+          if (!code || metaByCode.has(code)) continue;
+          metaByCode.set(code, { servico: item.servico, motivo: item.motivo });
+        }
         const found = await searchCodigosExatosLista({}, unique);
         const byCode = new Map(
           found.map((row) => [String(row.codigo || "").trim().toUpperCase(), row])
@@ -762,8 +775,21 @@ export default function ConsultaCodigosScreen() {
         const fallbackStatus = fallbackStatusOrigemSessao(origem);
         const merged: SaidaListItem[] = unique.map((codigo) => {
           const row = byCode.get(codigo);
-          if (row) return row;
-          return { codigo, status: fallbackStatus };
+          const meta = metaByCode.get(codigo);
+          if (row) {
+            return {
+              ...row,
+              servico: row.servico || meta?.servico || row.servico,
+              motivo_sessao: meta?.motivo || null,
+            };
+          }
+          const inferred = meta?.servico || inferServicoSaida(codigo) || null;
+          return {
+            codigo,
+            status: fallbackStatus,
+            servico: inferred,
+            motivo_sessao: meta?.motivo || null,
+          };
         });
         const tenantRows = filtrarSaidasPelaSubBaseDoUsuario(merged, currentUser?.sub_base);
         setSearchMode("exact");
@@ -791,14 +817,15 @@ export default function ConsultaCodigosScreen() {
     if (params.abrirIdSaida != null) return;
     const rawCodigos = Array.isArray(params.codigos) ? params.codigos : [];
     const origem = typeof params.origemSessao === "string" ? params.origemSessao : undefined;
+    const itensSessao = Array.isArray(params.itensSessao) ? params.itensSessao : undefined;
     const unique = uniqueCodigosUpper(rawCodigos.map((c) => String(c)));
     if (unique.length > 0) {
-      const key = `codigos:${unique.join(",")}|${origem || ""}`;
+      const key = `codigos:${unique.join(",")}|${origem || ""}|${itensSessao?.length || 0}`;
       if (lastRouteFilterKeyRef.current === key) return;
       lastRouteFilterKeyRef.current = key;
       setSessaoOrigem(origem || "Itens desta leitura");
       setSessaoCodigos(unique);
-      void buscarCodigosSessao(unique, origem);
+      void buscarCodigosSessao(unique, origem, itensSessao);
       return;
     }
     const hasFilter = Boolean(params.status || params.de || params.ate);

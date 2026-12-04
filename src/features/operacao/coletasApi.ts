@@ -624,3 +624,30 @@ export async function removerLeituraColeta(
   });
   return data;
 }
+
+export interface TransferirBaseColetaResult {
+  transferidos: number;
+  base_origem: string;
+  base_destino: string;
+  data_operacao: string;
+  contagem: Record<string, number>;
+  status_origem: string;
+  status_destino: string;
+  totais_origem: TotaisColetaBase | Record<string, number>;
+  totais_destino: TotaisColetaBase | Record<string, number>;
+}
+
+export async function transferirBaseColeta(params: {
+  idsSaida: number[];
+  baseDestino: string;
+}): Promise<TransferirBaseColetaResult> {
+  const { data } = await client.post<TransferirBaseColetaResult>(
+    "/coletas/operacionais/transferir-base",
+    {
+      ids_saida: params.idsSaida,
+      base_destino: params.baseDestino,
+      origem_cliente: "mobile",
+    }
+  );
+  return data;
+}

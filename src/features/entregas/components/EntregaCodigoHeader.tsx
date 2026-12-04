@@ -1,7 +1,8 @@
 import React, { useMemo } from "react";
-import { View, Text, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import { View, Text, Image, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { useThemeColors } from "../../../theme/colors";
 import { SERVICO_COLORS, servicoTipo } from "../utils/servico";
+import { servicoCanalLogo } from "../utils/servicoCanalLogo";
 import { isOcorrenciaExibicao } from "../utils/ocorrenciaLabels";
 import { formatEntradaDataBadge } from "./detail/detailFormatters";
 
@@ -55,6 +56,8 @@ export default function EntregaCodigoHeader({
   const codigoEllipsize = isAvulso ? "tail" : "middle";
   const codigoLines = isAvulso && !compact ? 2 : 1;
 
+  const logo = servicoCanalLogo(servico);
+
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -71,6 +74,7 @@ export default function EntregaCodigoHeader({
         badgesRow: { flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" },
         servicoBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
         servicoBadgeText: { fontSize: 11, fontWeight: "600" },
+        servicoLogo: { width: compact ? 42 : 48, height: compact ? 16 : 18 },
         statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
         statusBadgeText: { fontSize: 12, color: "#fff", fontWeight: "600" },
         entradaBadge: {
@@ -98,9 +102,18 @@ export default function EntregaCodigoHeader({
       </View>
       <View style={styles.rightCol}>
         <View style={styles.badgesRow}>
-          <View style={[styles.servicoBadge, { backgroundColor: servicoColor }]}>
-            <Text style={[styles.servicoBadgeText, { color: badgeTextColor }]}>{servicoLabel}</Text>
-          </View>
+          {logo ? (
+            <Image
+              source={logo}
+              style={styles.servicoLogo}
+              resizeMode="contain"
+              accessibilityLabel={servicoLabel}
+            />
+          ) : (
+            <View style={[styles.servicoBadge, { backgroundColor: servicoColor }]}>
+              <Text style={[styles.servicoBadgeText, { color: badgeTextColor }]}>{servicoLabel}</Text>
+            </View>
+          )}
           <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
             <Text style={[styles.statusBadgeText, { color: statusTextColor }]}>{statusLabel}</Text>
           </View>

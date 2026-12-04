@@ -50,6 +50,7 @@ import {
   liberarParticipacaoColeta,
   lancarAvulsoColeta,
   obterConfigColetaOperacional,
+  transferirBaseColeta,
   type ColetaOperacionalConfig,
   type ServicoColeta,
   type SituacaoBaseColeta,
@@ -72,7 +73,12 @@ import {
   useColetaDaySnapshotStore,
   type ColetaDaySnapshot,
 } from "../../../store/coletaDaySnapshotStore";
+import {
+  useColetaTransferPendingStore,
+  type ColetaTransferPending,
+} from "../../../store/coletaTransferPendingStore";
 import ColetaSituacaoBadge from "../components/ColetaSituacaoBadge";
+import ServicoCanalBadge from "../components/ServicoCanalBadge";
 import { basesParaSeletorColeta, hojeOperacaoLocal, ontemOperacaoLocal, labelGrupoSeletorColeta, situacaoColetaBadgeColors } from "../utils/coletaSituacaoUi";
 import type { ColetaStatusFiltro } from "../utils/coletaSituacaoUi";
 import {
@@ -1268,6 +1274,141 @@ export default function LeituraColetasScreen() {
     void carregarResumoBase(baseSelecionada.id_base);
   }, [baseSelecionada?.id_base, carregarResumoBase, dataOperacao]);
 
+  const transferAlertBusyRef = useRef(false);
+  const transferPendingItems = useColetaTransferPendingStore((s) => s.items);
+  const transferTotaisEpoch = useColetaTransferPendingStore((s) => s.totaisEpoch);
+  const transferLastTotaisBaseId = useColetaTransferPendingStore((s) => s.lastTotaisBaseId);
+
+  React.useEffect(() => {
+    void useColetaTransferPendingStore.getState().hydrate();
+  }, []);
+
+  React.useEffect(() => {
+    const baseId = baseSelecionada?.id_base;
+    if (!baseId || transferLastTotaisBaseId !== baseId) return;
+    const local =
+      useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]?.totaisLocais;
+    if (local) aplicarTotais(local);
+    const feedback = useColetaTransferPendingStore.getState().consumeFeedback();
+    if (feedback && feedback.baseId === baseId) {
+      pushFeedback(
+        feedback.tipo === "ja_coletado" ? "duplicado" : "info",
+        feedback.mensagem,
+        feedback.codigo
+      );
+    }
+  }, [
+    aplicarTotais,
+    baseSelecionada?.id_base,
+    pushFeedback,
+    transferLastTotaisBaseId,
+    transferTotaisEpoch,
+  ]);
+
+  const resolverPendenciaTransferencia = useCallback(
+    async (pendencia: ColetaTransferPending, decidir: "transferir" | "nao") => {
+      if (decidir === "nao") {
+        await useColetaTransferPendingStore.getState().remove(pendencia.actionId);
+        setCodigosSessao((prev) => {
+          const next = new Set(prev);
+          next.delete(pendencia.codigo.trim().toUpperCase());
+          return next;
+        });
+        pushFeedback("info", "Transferência cancelada. Pacote permanece na base de origem.");
+        return;
+      }
+      if (!(await isOnline())) {
+        Alert.alert("Sem conexão", "Conecte-se para transferir.");
+        return;
+      }
+      try {
+        setLoading(true);
+        const result = await transferirBaseColeta({
+          idsSaida: [pendencia.id_saida],
+          baseDestino: pendencia.baseDestino,
+        });
+        await useColetaTransferPendingStore.getState().remove(pendencia.actionId);
+        const totaisDest = result.totais_destino as TotaisColetaBase;
+        if (totaisDest && typeof totaisDest === "object") {
+          const shopee = Number(totaisDest.shopee) || 0;
+          const mercado_livre = Number(totaisDest.mercado_livre) || 0;
+          const avulso = Number(totaisDest.avulso) || 0;
+          const patched = {
+            shopee,
+            mercado_livre,
+            avulso,
+            total: shopee + mercado_livre + avulso,
+          };
+          await useColetaDaySnapshotStore.getState().patchEstadoBase(pendencia.baseDestinoId, {
+            totaisLocais: patched,
+            finalizadaLocal: false,
+          });
+          if (baseSelecionada?.id_base === pendencia.baseDestinoId) {
+            aplicarTotais(patched);
+          }
+        } else if (baseSelecionada?.id_base === pendencia.baseDestinoId) {
+          void carregarResumoBase(pendencia.baseDestinoId);
+        }
+        playSound("success");
+        pushFeedback(
+          "sucesso",
+          `Transferido de ${pendencia.baseOrigem} para ${pendencia.baseDestino}.`,
+          pendencia.codigo
+        );
+      } catch (error) {
+        playSound("error");
+        Alert.alert(
+          "Não foi possível transferir",
+          formatApiError(error, "Tente novamente quando estiver online.")
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [aplicarTotais, baseSelecionada?.id_base, carregarResumoBase, pushFeedback]
+  );
+
+  const oferecerPendenciasTransferenciaRef = useRef<() => void>(() => {});
+  const oferecerPendenciasTransferencia = useCallback(() => {
+    if (transferAlertBusyRef.current) return;
+    // Qualquer pendência (não só da base aberta) — sync pode ocorrer com outra base selecionada.
+    const pendencias = useColetaTransferPendingStore.getState().items;
+    const pendencia = pendencias[0];
+    if (!pendencia) return;
+    transferAlertBusyRef.current = true;
+    Alert.alert(
+      "Transferir coleta",
+      `Já coletado para ${pendencia.baseOrigem}. Deseja transferir para ${pendencia.baseDestino}?`,
+      [
+        {
+          text: "Não transferir",
+          style: "cancel",
+          onPress: () => {
+            transferAlertBusyRef.current = false;
+            void resolverPendenciaTransferencia(pendencia, "nao").finally(() => {
+              setTimeout(() => oferecerPendenciasTransferenciaRef.current(), 300);
+            });
+          },
+        },
+        {
+          text: "Transferir",
+          onPress: () => {
+            transferAlertBusyRef.current = false;
+            void resolverPendenciaTransferencia(pendencia, "transferir").finally(() => {
+              setTimeout(() => oferecerPendenciasTransferenciaRef.current(), 300);
+            });
+          },
+        },
+      ],
+      { cancelable: false }
+    );
+  }, [resolverPendenciaTransferencia]);
+  oferecerPendenciasTransferenciaRef.current = oferecerPendenciasTransferencia;
+
+  React.useEffect(() => {
+    oferecerPendenciasTransferencia();
+  }, [oferecerPendenciasTransferencia, transferPendingItems]);
+
   // Totais vindos da lista de leituras após remoção.
   React.useEffect(() => {
     const params =
@@ -1286,6 +1427,18 @@ export default function LeituraColetasScreen() {
     const totais = params?.totaisRefresh;
     if (!totais) return;
     aplicarTotais(totais);
+    const baseId = baseSelecionadaRef.current?.id_base;
+    if (baseId != null) {
+      // Alinha snapshot local para o focus/carregarResumoBase não reinflar via Math.max.
+      void useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+        totaisLocais: {
+          total: Number(totais.total) || 0,
+          shopee: Number(totais.shopee) || 0,
+          mercado_livre: Number(totais.mercado_livre) || 0,
+          avulso: Number(totais.avulso) || 0,
+        },
+      });
+    }
     navigation.setParams({ totaisRefresh: undefined } as never);
   }, [aplicarTotais, navigation, route]);
 
@@ -1691,6 +1844,8 @@ export default function LeituraColetasScreen() {
   const codigosLidosSessao = codigosSessao;
   const coletaJaFinalizada =
     situacaoSelecionada?.status === "coletado" || situacaoSelecionada?.status === "sem_volume";
+  const emAcrescento = manualAcrescentar || (isRetroativo && totaisColeta.total > 0);
+  const coletaFinalizadaSemAcrescimo = coletaJaFinalizada && !emAcrescento;
 
   const pedirAcrescentarSeNecessario = useCallback((): Promise<boolean> => {
     if (!coletaJaFinalizada || manualAcrescentar) return Promise.resolve(true);
@@ -1969,7 +2124,10 @@ export default function LeituraColetasScreen() {
       setQuantidadeFlex("0");
       setQuantidadeAvulso("0");
       setSemVolume(false);
-      setManualAcrescentar(false);
+      // Em acréscimo, mantém o flag para o botão Finalizar não voltar a "Coleta finalizada".
+      if (!acrescentar) {
+        setManualAcrescentar(false);
+      }
       playSound("success");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       const offlineHint = (await isOnline())
@@ -2421,14 +2579,12 @@ export default function LeituraColetasScreen() {
           },
         });
         setUltimaLeitura({ codigo: codigoNorm, servico, status: "enviado" });
-        setTotaisColeta((prev) => {
-          const next = { ...prev };
-          if (servico === "Shopee") next.shopee += 1;
-          else if (servico === "Mercado Livre") next.mercado_livre += 1;
-          else next.avulso += 1;
-          next.total = next.shopee + next.mercado_livre + next.avulso;
-          return next;
-        });
+        // enqueueColetaLeitura já bumpa totaisLocais — evita contagem duplicada na UI.
+        const locais =
+          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]?.totaisLocais;
+        if (locais) {
+          aplicarTotais(locais);
+        }
         playSound("success");
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         pushFeedback("sucesso", "Coleta registrada. Será enviada ao sincronizar.", codigoNorm);
@@ -2452,6 +2608,7 @@ export default function LeituraColetasScreen() {
       }
     },
     [
+      aplicarTotais,
       base,
       baseSelecionada?.id_base,
       codigosLidosSessao,
@@ -3124,18 +3281,24 @@ export default function LeituraColetasScreen() {
             : "Pacotes registrados na coleta atual"}
         </Text>
         <View style={styles.resumoRow}>
-          <View style={[styles.resumoBadge, styles.resumoShopee]}>
-            <Text style={styles.resumoNum}>{resumo.shopee}</Text>
-            <Text style={styles.resumoLabel}>Shopee</Text>
-          </View>
-          <View style={[styles.resumoBadge, styles.resumoMl]}>
-            <Text style={styles.resumoNum}>{resumo.mercado_livre}</Text>
-            <Text style={styles.resumoLabel}>Mercado Livre</Text>
-          </View>
-          <View style={[styles.resumoBadge, styles.resumoAvulso]}>
-            <Text style={styles.resumoNum}>{resumo.avulso}</Text>
-            <Text style={styles.resumoLabel}>Avulso</Text>
-          </View>
+          <ServicoCanalBadge
+            servico="Shopee"
+            quantidade={resumo.shopee}
+            bg="rgba(238,77,45,0.16)"
+            fg="#c2410c"
+          />
+          <ServicoCanalBadge
+            servico="Mercado Livre"
+            quantidade={resumo.mercado_livre}
+            bg="rgba(255,230,0,0.28)"
+            fg="#6a5a00"
+          />
+          <ServicoCanalBadge
+            servico="Avulso"
+            quantidade={resumo.avulso}
+            bg="rgba(99,102,241,0.16)"
+            fg="#4338ca"
+          />
         </View>
         <View style={styles.ultimaLeituraBox}>
           <Text style={styles.ultimaLeituraLabel}>Última leitura</Text>
@@ -3369,20 +3532,20 @@ export default function LeituraColetasScreen() {
                 <TouchableOpacity
                   style={[
                     styles.btnFinalizarCamera,
-                    (loading || coletaJaFinalizada) && { opacity: 0.7 },
+                    (loading || coletaFinalizadaSemAcrescimo) && { opacity: 0.7 },
                   ]}
                   onPress={() => void handleFinalizarColeta()}
-                  disabled={loading || coletaJaFinalizada}
+                  disabled={loading || coletaFinalizadaSemAcrescimo}
                   accessibilityRole="button"
                   accessibilityLabel={
-                    coletaJaFinalizada ? "Coleta finalizada" : "Finalizar coleta"
+                    coletaFinalizadaSemAcrescimo ? "Coleta finalizada" : "Finalizar coleta"
                   }
                 >
                   {loading ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
                     <Text style={styles.btnFinalizarCameraText}>
-                      {coletaJaFinalizada ? "Coleta finalizada" : "Finalizar coleta"}
+                      {coletaFinalizadaSemAcrescimo ? "Coleta finalizada" : "Finalizar coleta"}
                     </Text>
                   )}
                 </TouchableOpacity>

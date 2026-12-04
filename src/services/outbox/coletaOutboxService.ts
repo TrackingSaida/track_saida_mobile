@@ -15,6 +15,7 @@ import {
   type OutboxDeliveryAction,
 } from "./types";
 import { processOutboxQueue } from "./syncEngine";
+import { bumpTotais } from "./coletaTotaisHelpers";
 
 export type EnqueueColetaResult = {
   queued: boolean;
@@ -22,15 +23,7 @@ export type EnqueueColetaResult = {
   clientActionId: string;
 };
 
-function bumpTotais(prev: TotaisColetaBase, servico: string): TotaisColetaBase {
-  const next = { ...prev };
-  const s = (servico || "").toLowerCase();
-  if (s.includes("shopee")) next.shopee += 1;
-  else if (s.includes("mercado") || s === "ml") next.mercado_livre += 1;
-  else next.avulso += 1;
-  next.total = next.shopee + next.mercado_livre + next.avulso;
-  return next;
-}
+export { unbumpTotais, rollbackColetaLeituraTotais } from "./coletaTotaisHelpers";
 
 /**
  * Queue-first: bip de coleta entra na outbox; UI otimista via snapshot local.

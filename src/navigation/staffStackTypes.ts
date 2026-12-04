@@ -27,6 +27,12 @@ export type InicioStackParamList = {
         ate?: string;
         /** Códigos da sessão de leitura (lista fechada). */
         codigos?: string[];
+        /** Itens ricos da sessão (serviço + motivo do erro). */
+        itensSessao?: Array<{
+          codigo: string;
+          servico?: string | null;
+          motivo?: string | null;
+        }>;
         /** Rótulo operacional, ex.: "Não coletados desta leitura". */
         origemSessao?: string;
         /** Abre o detalhe do pedido ao montar (fila de recusados). */

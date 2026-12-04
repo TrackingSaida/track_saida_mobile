@@ -33,8 +33,10 @@ import {
   emptyBaseLocalState,
   useColetaDaySnapshotStore,
 } from "../../store/coletaDaySnapshotStore";
+import { useColetaTransferPendingStore } from "../../store/coletaTransferPendingStore";
 import { useAuthStore } from "../../store/authStore";
 import { permiteLeituraColeta, permiteManualColeta } from "../../utils/role";
+import { rollbackColetaLeituraTotais } from "./coletaTotaisHelpers";
 import {
   buildRouteReconcileDeps,
   reconcileActiveRouteState,
@@ -114,16 +116,44 @@ function isAlreadyFinalizedError(e: unknown): boolean {
   return false;
 }
 
-function isColetaJaColetadoError(e: unknown): boolean {
-  if (!axios.isAxiosError(e) || e.response?.status !== 409) return false;
-  const detail = e.response?.data?.detail;
+type ColetaJaColetadoDetail = {
+  code?: string;
+  codigo?: string;
+  id_saida?: number;
+  base_origem?: string;
+  base_destino?: string;
+  message?: string;
+};
+
+function parseColetaJaColetadoDetail(e: unknown): ColetaJaColetadoDetail | null {
+  if (!axios.isAxiosError(e) || e.response?.status !== 409) return null;
+  const data = e.response?.data as
+    | { detail?: unknown; code?: string; message?: string }
+    | undefined;
+  const detail = data?.detail;
+  if (detail && typeof detail === "object") {
+    return detail as ColetaJaColetadoDetail;
+  }
   const text =
     typeof detail === "string"
       ? detail
-      : detail && typeof detail === "object"
-        ? String((detail as { message?: string; code?: string }).message || (detail as { code?: string }).code || "")
+      : typeof data?.message === "string"
+        ? data.message
         : "";
-  return /já coletad|ja coletad|duplicad/i.test(text);
+  if (!/já coletad|ja coletad|duplicad/i.test(text) && data?.code !== "JA_COLETADO") {
+    return null;
+  }
+  return {
+    code: typeof data?.code === "string" ? data.code : "JA_COLETADO",
+    message: text || "Código já coletado.",
+  };
+}
+
+function isColetaJaColetadoError(e: unknown): boolean {
+  const detail = parseColetaJaColetadoDetail(e);
+  if (!detail) return false;
+  if (detail.code === "JA_COLETADO" || detail.code === "COLETADO_OUTRA_BASE") return true;
+  return /já coletad|ja coletad|duplicad/i.test(String(detail.message || detail.code || ""));
 }
 
 function isVolumeExistenteError(e: unknown): boolean {
@@ -397,21 +427,67 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
         dataOperacao: current.dataOperacao,
         clientActionId: current.clientActionId,
       });
+      const prevOk =
+        useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
+        emptyBaseLocalState();
+      await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+        pendentesLeitura: Math.max(0, (prevOk.pendentesLeitura || 0) - 1),
+        idExecucao: idExecucao || prevOk.idExecucao,
+      });
     } catch (e) {
       if (isColetaLoteEmAndamentoError(e)) {
         // Outro request ainda processando o mesmo action id — retenta depois.
         throw e;
       }
-      if (!isColetaJaColetadoError(e)) throw e;
+      const dup = parseColetaJaColetadoDetail(e);
+      if (!dup && !isColetaJaColetadoError(e)) throw e;
+
+      const servico = String(current.item.servico || "Avulso");
+      await rollbackColetaLeituraTotais({ baseId, servico });
+      const transferStore = useColetaTransferPendingStore.getState();
+      transferStore.bumpTotaisEpoch(baseId);
+
+      if (dup?.code === "COLETADO_OUTRA_BASE" && Number(dup.id_saida) > 0) {
+        const codigoDup = String(dup.codigo || current.item.codigo);
+        const origem = String(dup.base_origem || "").trim() || "outra base";
+        const destino = String(dup.base_destino || baseNome).trim() || baseNome;
+        await transferStore.upsert({
+          actionId: current.actionId,
+          codigo: codigoDup,
+          id_saida: Number(dup.id_saida),
+          baseOrigem: origem,
+          baseDestino: destino,
+          baseDestinoId: baseId,
+          servico,
+          dataOperacao: current.dataOperacao || "",
+          createdAt: Date.now(),
+        });
+        transferStore.setFeedback({
+          baseId,
+          tipo: "outra_base",
+          mensagem: `Já coletado para ${origem}. Confirme a transferência.`,
+          codigo: codigoDup,
+        });
+        auditSync("sync_coleta_outra_base", current, "coleta_coletado_outra_base");
+        // Remove da outbox sem tratar como sucesso de coleta nesta base.
+        await removeAction(action.actionId);
+        return;
+      }
+
+      transferStore.setFeedback({
+        baseId,
+        tipo: "ja_coletado",
+        mensagem: "Código já coletado nesta base. Totais atualizados.",
+        codigo: String(dup?.codigo || current.item.codigo),
+      });
       auditSync("sync_mark_already_finalized", current, "coleta_ja_coletado");
+      const prev =
+        useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
+        emptyBaseLocalState();
+      await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+        idExecucao: idExecucao || prev.idExecucao,
+      });
     }
-    const prev =
-      useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
-      emptyBaseLocalState();
-    await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
-      pendentesLeitura: Math.max(0, (prev.pendentesLeitura || 0) - 1),
-      idExecucao: idExecucao || prev.idExecucao,
-    });
   } else if (current.kind === "coleta_avulso") {
     const quantidade = Math.max(1, Math.floor(Number(current.avulsoQuantidade) || 1));
     if (current.fotoObrigatoria && current.photos.length === 0) {
