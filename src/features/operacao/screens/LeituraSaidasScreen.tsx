@@ -58,6 +58,8 @@ import { classifyCodigoParaOperacao, inferServicoSaida } from "../parseCodigoQr"
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
 import AvulsoSelecionarModal from "../components/AvulsoSelecionarModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
+import { useModoRemoverLeitura } from "../hooks/useModoRemoverLeitura";
+import { confirmarERemoverLeituraPorId, mensagemErroRemocao } from "../leiturasRemocaoApi";
 import {
   staffSessionTemPendenciaConfirmacao,
   useStaffScanSessionStore,
@@ -130,6 +132,7 @@ interface LeituraSaidaItem {
   /** Motoboy para o qual a leitura foi contada (igual à web: duplicidade por entregador+código). */
   motoboyId: number;
   status: StatusLeituraSaida;
+  id_saida?: number;
 }
 
 interface FeedbackVisual {
@@ -355,7 +358,27 @@ export default function LeituraSaidasScreen() {
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
   const [avulsoSelecionarVisible, setAvulsoSelecionarVisible] = useState(false);
   const holdScannerCamera = avulsoModalVisible || avulsoSelecionarVisible || photoCaptureActive;
+  const [listaExpandida, setListaExpandida] = useState(false);
+  const [removendoId, setRemovendoId] = useState<number | null>(null);
   const [feedbackVisual, setFeedbackVisual] = useState<FeedbackVisual | null>(null);
+  const recuperarSessaoAposRemocaoRef = useRef<(id: number) => void>(() => undefined);
+  const modoRemocao = useModoRemoverLeitura(
+    { fluxo: "saida", motoboyId: motoboyId ?? undefined },
+    {
+      onRemovido: (result) => {
+        const code = String(result.codigo || "").trim().toUpperCase();
+        setLeituras((prev) =>
+          prev.filter((l) => {
+            if (result.id_saida && l.id_saida === result.id_saida) return false;
+            return String(l.codigo || "").trim().toUpperCase() !== code;
+          })
+        );
+        if (motoboyId) recuperarSessaoAposRemocaoRef.current(motoboyId);
+      },
+      playOk: () => playSound("success"),
+      playErr: () => playSound("error"),
+    }
+  );
   /** Resumo confirmado do dia por motoboy (persiste ao trocar e voltar). */
   const [confirmadoPorMotoboy, setConfirmadoPorMotoboy] = useState<
     Record<number, ConfirmadoMotoboyResumo>
@@ -1130,7 +1153,8 @@ export default function LeituraSaidasScreen() {
     suppressAutoCameraRef.current = true;
     setModoManual(false);
     setCameraAtiva(false);
-  }, []);
+    modoRemocao.sairModoRemover();
+  }, [modoRemocao]);
 
   const abrirCameraExplicito = useCallback(() => {
     suppressAutoCameraRef.current = false;
@@ -1183,6 +1207,9 @@ export default function LeituraSaidasScreen() {
     },
     [aplicarSessaoServidor]
   );
+  recuperarSessaoAposRemocaoRef.current = (id) => {
+    void recuperarSessaoDoServidor(id);
+  };
 
   const aplicarMotoboySelecionado = useCallback(
     (item: MotoboyItem) => {
@@ -1411,6 +1438,14 @@ export default function LeituraSaidasScreen() {
       if (!c) return;
       const codeKey = String(c).trim().toUpperCase();
 
+      if (modoRemocao.modoRemover) {
+        await modoRemocao.processarCodigoRemocao(
+          codeKey,
+          origem === "manual" ? "manual" : "camera"
+        );
+        return;
+      }
+
       if (codigosLidosSessaoMotoboy.has(codeKey)) {
         if (shouldNotifyDuplicate(`sess:${motoboyId}:${codeKey}`)) {
           playSound("warn");
@@ -1501,6 +1536,7 @@ export default function LeituraSaidasScreen() {
           entregador: motoboyNome,
           motoboyId,
           status: statusBackend === "Não Coletado" ? "nao_coletado" : "sucesso",
+          id_saida: res.id_saida,
         };
 
         setLeituras((prev) => [...prev, item]);
@@ -1675,7 +1711,7 @@ export default function LeituraSaidasScreen() {
         }, 400);
       }
     },
-    [codigosLidosSessaoMotoboy, leituras, motoboyId, motoboyNome, podeLerSaida, pushFeedback, bloquearSaidaSemColeta]
+    [codigosLidosSessaoMotoboy, leituras, motoboyId, motoboyNome, podeLerSaida, pushFeedback, bloquearSaidaSemColeta, modoRemocao]
   );
 
   const handleRegistrarManual = useCallback(async () => {
@@ -2417,6 +2453,114 @@ export default function LeituraSaidasScreen() {
                       <Text style={styles.cameraFooterStatus}>Aguardando primeiro código…</Text>
                     )}
                   </View>
+                  {modoRemocao.modoRemover ? (
+                    <View
+                      style={{
+                        borderRadius: 10,
+                        paddingVertical: 10,
+                        paddingHorizontal: 12,
+                        backgroundColor: "rgba(220,53,69,0.92)",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Text style={{ color: "#fff", fontWeight: "700", textAlign: "center" }}>
+                        {modoRemocao.faixa?.texto || "Aponte para o código a remover"}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <TouchableOpacity
+                    style={[
+                      styles.btnAvulsoFooter,
+                      {
+                        backgroundColor: "#dc3545",
+                        marginBottom: 8,
+                        opacity: loading ? 0.5 : 1,
+                      },
+                    ]}
+                    onPress={() =>
+                      modoRemocao.modoRemover
+                        ? modoRemocao.sairModoRemover()
+                        : modoRemocao.entrarModoRemover()
+                    }
+                    disabled={loading || !motoboyId}
+                  >
+                    <Text style={styles.btnAvulsoFooterText}>
+                      {modoRemocao.modoRemover ? "Voltar a registrar" : "Remover por leitura"}
+                    </Text>
+                  </TouchableOpacity>
+                  {leiturasDoMotoboy.some((l) => l.status === "sucesso" && l.id_saida) ? (
+                    <TouchableOpacity
+                      style={[styles.btnAvulsoFooter, { backgroundColor: "rgba(0,0,0,0.55)", marginBottom: 8 }]}
+                      onPress={() => setListaExpandida((v) => !v)}
+                    >
+                      <Text style={styles.btnAvulsoFooterText}>
+                        {listaExpandida
+                          ? "Ocultar lista"
+                          : `Ver lista (${leiturasDoMotoboy.filter((l) => l.status === "sucesso").length})`}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {listaExpandida ? (
+                    <ScrollView style={{ maxHeight: 150, marginBottom: 8 }}>
+                      {leiturasDoMotoboy
+                        .filter((l) => l.status === "sucesso" && l.id_saida)
+                        .slice()
+                        .reverse()
+                        .map((item) => (
+                          <View
+                            key={`${item.id_saida}-${item.codigo}`}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              paddingVertical: 8,
+                              borderBottomWidth: StyleSheet.hairlineWidth,
+                              borderBottomColor: "rgba(255,255,255,0.25)",
+                            }}
+                          >
+                            <Text style={{ color: "#fff", flex: 1 }} numberOfLines={1}>
+                              {item.codigo}
+                            </Text>
+                            <TouchableOpacity
+                              disabled={removendoId === item.id_saida}
+                              onPress={() => {
+                                if (!item.id_saida) return;
+                                void (async () => {
+                                  setRemovendoId(item.id_saida!);
+                                  try {
+                                    const result = await confirmarERemoverLeituraPorId(
+                                      item.id_saida!,
+                                      item.codigo
+                                    );
+                                    if (result) {
+                                      setLeituras((prev) =>
+                                        prev.filter((l) => l.id_saida !== item.id_saida)
+                                      );
+                                      if (motoboyId) void recuperarSessaoDoServidor(motoboyId);
+                                    }
+                                  } finally {
+                                    setRemovendoId(null);
+                                  }
+                                })();
+                              }}
+                              style={{
+                                paddingHorizontal: 12,
+                                paddingVertical: 6,
+                                minHeight: 32,
+                                borderRadius: 6,
+                                backgroundColor: "rgba(220,53,69,0.85)",
+                              }}
+                            >
+                              {removendoId === item.id_saida ? (
+                                <ActivityIndicator color="#fff" size="small" />
+                              ) : (
+                                <Text style={{ color: "#fff", fontWeight: "600" }}>Remover</Text>
+                              )}
+                            </TouchableOpacity>
+                          </View>
+                        ))}
+                    </ScrollView>
+                  ) : null}
                   {renderBtnConfirmarLeituraCamera()}
                   {renderAvulsoAcoes({
                     selectStyle: [styles.btnAvulsoFooter, loading && styles.btnDisabled],
