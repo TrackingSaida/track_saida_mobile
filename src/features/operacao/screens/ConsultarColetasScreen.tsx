@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -20,9 +20,15 @@ import { Ionicons } from "@expo/vector-icons";
 
 import ScreenHeaderBar from "../../../components/ScreenHeaderBar";
 import { useThemeColors } from "../../../theme/colors";
+import { useSemanticTones } from "../../../theme/semantic";
+import { radius, space } from "../../../theme/spacing";
 import { formatApiError } from "../../../utils/formatApiError";
 import { useAuthStore } from "../../../store/authStore";
-import { ownerEntityLabel, ownerEntityLabelLower } from "../../../utils/ownerLabels";
+import {
+  isOwnerTipoBase,
+  ownerEntityLabel,
+  ownerEntityLabelLower,
+} from "../../../utils/ownerLabels";
 import { isAdminOperadorRole, isAdminRole, permiteManualColeta } from "../../../utils/role";
 import type { ColetasFluxoParamList } from "../../../navigation/staffStackTypes";
 import { listarBasesAtivas } from "../basesApi";
@@ -38,12 +44,13 @@ import {
 } from "../coletasApi";
 import ColetaSituacaoBadge from "../components/ColetaSituacaoBadge";
 import ColetaServicoBadges from "../components/ColetaServicoBadges";
+import FilterChip from "../components/FilterChip";
+import KpiCard from "../components/KpiCard";
 import OperacaoFilterButton from "../components/OperacaoFilterButton";
 import { OperacaoPeriodoFilterSheet } from "../components/OperacaoFilterSheet";
 import {
   hojeOperacaoLocal,
   isColetaPendente,
-  situacaoColetaBadgeColors,
   statusColetaNormalizado,
   type ColetaStatusFiltro,
 } from "../utils/coletaSituacaoUi";
@@ -140,7 +147,9 @@ function podeRegistrarHoje(item: SituacaoBaseColeta, periodo: ColetaPeriodo): bo
 export default function ConsultarColetasScreen() {
   const navigation = useNavigation<Nav>();
   const colors = useThemeColors();
+  const tones = useSemanticTones();
   const currentUser = useAuthStore((s) => s.currentUser);
+  const ownerTipoBase = isOwnerTipoBase(currentUser);
   const entidadeLabel = ownerEntityLabel(currentUser);
   const entidadeLabelLower = ownerEntityLabelLower(currentUser);
   const podeCorrigirRole = isAdminRole(currentUser?.role);
@@ -168,62 +177,87 @@ export default function ConsultarColetasScreen() {
     () =>
       StyleSheet.create({
         screen: { flex: 1, backgroundColor: colors.background },
-        content: { padding: 16, paddingBottom: 40, gap: 12 },
-        periodoLabel: { fontSize: 13, color: colors.textSecondary },
-        resumo: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-        kpi: {
-          flexGrow: 1,
-          flexBasis: "47%",
-          minWidth: 140,
-          padding: 12,
-          borderRadius: 12,
-          borderWidth: 1,
-          backgroundColor: colors.backgroundCard,
+        content: { padding: space.md, paddingBottom: 40, gap: space.md },
+        periodoLabel: { fontSize: 13, color: colors.textSecondary, fontWeight: "600" },
+        resumo: {
+          flexDirection: "row",
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+          gap: 10,
         },
-        kpiValue: { fontSize: 23, fontWeight: "900" },
-        kpiLabel: { fontSize: 11, marginTop: 3, fontWeight: "700" },
-        filtros: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
-        filtro: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
-        filtroAtivo: { backgroundColor: colors.primary, borderColor: colors.primary },
-        filtroText: { color: colors.text, fontWeight: "700", fontSize: 12 },
-        filtroTextAtivo: { color: colors.primaryContrast },
-        card: { padding: 15, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.backgroundCard },
-        cardPendente: { borderColor: "rgba(218,165,32,0.55)" },
-        row: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
-        title: { color: colors.text, fontWeight: "800", fontSize: 16, flexShrink: 1 },
+        filtros: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+        filtro: {
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: radius.full,
+          borderWidth: 1,
+          borderColor: colors.border,
+        },
+        filtroAtivo: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+        filtroText: { color: colors.textSecondary, fontWeight: "600", fontSize: 12 },
+        filtroTextAtivo: { color: colors.primary, fontWeight: "700" },
+        card: {
+          padding: space.lg,
+          borderRadius: radius.md,
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: colors.backgroundCard,
+          gap: space.sm,
+        },
+        cardPendente: { borderColor: tones.warning.border },
+        cardComPendencia: {
+          borderColor: tones.warning.border,
+          backgroundColor: tones.warning.bg,
+        },
+        row: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: space.sm },
+        title: { color: colors.text, fontWeight: "800", fontSize: 17, flexShrink: 1 },
         titleWrap: { flex: 1, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 },
-        contas: { flexDirection: "row", gap: 4 },
-        contaLogo: { width: 18, height: 18, borderRadius: 4 },
+        contas: { flexDirection: "row", alignItems: "center", gap: 5 },
+        contaLogo: { width: 22, height: 22, borderRadius: 5 },
         aColetarBanner: {
           flexDirection: "row",
           alignItems: "center",
-          gap: 12,
-          padding: 14,
-          borderRadius: 14,
+          gap: space.sm,
+          padding: space.md,
+          borderRadius: radius.md,
           borderWidth: 1,
-          borderColor: "#fcd34d",
-          backgroundColor: "rgba(254,243,199,0.55)",
+          borderColor: tones.warning.border,
+          backgroundColor: tones.warning.bg,
         },
-        aColetarBannerAtivo: { borderWidth: 2, borderColor: "#d97706" },
-        aColetarValor: { fontSize: 28, fontWeight: "900", color: "#b45309" },
-        aColetarTitulo: { fontSize: 13, fontWeight: "800", color: "#92400e" },
-        aColetarSub: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 3 },
-        aColetarSubText: { fontSize: 12, color: "#92400e" },
+        aColetarBannerAtivo: {
+          borderWidth: 2,
+          borderColor: tones.warning.fg,
+          backgroundColor: tones.warning.bgFilled,
+        },
+        aColetarValor: { fontSize: 32, fontWeight: "900", color: tones.warning.fg, minWidth: 48 },
+        aColetarTitulo: { fontSize: 14, fontWeight: "800", color: tones.warning.fg },
+        aColetarSub: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 },
+        aColetarSubText: { fontSize: 12, color: tones.warning.fgMuted, fontWeight: "600" },
         aColetarCanal: { flexDirection: "row", alignItems: "center", gap: 4 },
-        aColetarLinha: { color: "#b45309", fontSize: 13, fontWeight: "700", marginTop: 7 },
-        cardComPendencia: { borderColor: "#fcd34d", backgroundColor: "rgba(254,243,199,0.25)" },
-        muted: { color: colors.textSecondary, fontSize: 12, marginTop: 7, lineHeight: 17 },
-        atalho: { color: colors.primary, fontSize: 12, fontWeight: "700", marginTop: 10 },
-        btnCorrigir: {
-          marginTop: 10,
-          alignSelf: "flex-start",
-          paddingHorizontal: 12,
-          paddingVertical: 8,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor: colors.primary,
+        aColetarLinha: { color: tones.warning.fg, fontSize: 13, fontWeight: "700", marginTop: 2 },
+        muted: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
+        ctaPrimary: {
+          marginTop: 4,
+          alignSelf: "stretch",
+          paddingHorizontal: space.md,
+          paddingVertical: 12,
+          borderRadius: radius.sm,
+          backgroundColor: colors.primary,
+          alignItems: "center",
         },
-        btnCorrigirText: { color: colors.primary, fontWeight: "700", fontSize: 12 },
+        ctaPrimaryText: { color: colors.primaryContrast, fontWeight: "800", fontSize: 14 },
+        ctaWarning: {
+          marginTop: 4,
+          alignSelf: "stretch",
+          paddingHorizontal: space.md,
+          paddingVertical: 12,
+          borderRadius: radius.sm,
+          backgroundColor: tones.warning.bgFilled,
+          borderWidth: 1,
+          borderColor: tones.warning.border,
+          alignItems: "center",
+        },
+        ctaWarningText: { color: tones.warning.fg, fontWeight: "800", fontSize: 14 },
         center: { alignItems: "center", paddingVertical: 40 },
         error: { color: colors.danger, textAlign: "center" },
         modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
@@ -284,9 +318,15 @@ export default function ConsultarColetasScreen() {
         },
         bordaBtnAtiva: { borderColor: colors.primary },
         baseLista: { maxHeight: 180 },
-        diaBloco: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
+        diaBloco: {
+          marginTop: space.sm,
+          paddingTop: space.sm,
+          borderTopWidth: 1,
+          borderTopColor: colors.border,
+          gap: space.xs,
+        },
       }),
-    [colors]
+    [colors, tones]
   );
 
   const carregar = useCallback(async () => {
@@ -328,19 +368,31 @@ export default function ConsultarColetasScreen() {
       });
       const aColetar = multi ? null : (payload.resumo?.a_coletar ?? null);
       setResumoAColetar(aColetar);
-      if (!aColetar) setFiltro((atual) => (atual === "a_coletar" ? "todos" : atual));
+      if (!aColetar || !isOwnerTipoBase(currentUser)) {
+        setFiltro((atual) => (atual === "a_coletar" ? "todos" : atual));
+      }
     } catch (error) {
       setErro(formatApiError(error, "Não foi possível consultar as coletas."));
     } finally {
       setLoading(false);
     }
-  }, [currentUser?.role, periodo.dataFim, periodo.dataInicio]);
+  }, [currentUser?.role, currentUser?.tipo_owner, periodo.dataFim, periodo.dataInicio]);
 
   useFocusEffect(
     useCallback(() => {
       void carregar();
     }, [carregar])
   );
+
+  const multiDia = !isPeriodoDiaUnico(periodo);
+  const mostrarBannerAColetar =
+    ownerTipoBase && Boolean(resumoAColetar) && !multiDia;
+
+  useEffect(() => {
+    if (!mostrarBannerAColetar && filtro === "a_coletar") {
+      setFiltro("todos");
+    }
+  }, [mostrarBannerAColetar, filtro]);
 
   const onSelectDraftPreset = (key: string) => {
     if (key === "personalizado") {
@@ -388,7 +440,6 @@ export default function ConsultarColetasScreen() {
     setShowDatePicker(false);
   };
 
-  const multiDia = !isPeriodoDiaUnico(periodo);
   const visiveis = itens.filter((item) => {
     if (baseId != null && item.base_id !== baseId) return false;
     if (filtro === "todos") return true;
@@ -562,11 +613,32 @@ export default function ConsultarColetasScreen() {
     }
   };
 
-  const kpis: Array<{ key: ColetaStatusFiltro; valor: number; label: string; status: SituacaoBaseColeta["status"] }> = [
-    { key: "pendente", valor: resumo.pendentes, label: "Pendentes", status: "pendente" },
-    { key: "em_coleta", valor: resumo.em_coleta, label: "Em coleta", status: "em_coleta" },
-    { key: "sem_volume", valor: resumo.sem_volume ?? 0, label: "Sem volume", status: "sem_volume" },
-    { key: "coletado", valor: resumo.coletadas, label: "Coletadas", status: "coletado" },
+  const kpis: Array<{
+    key: ColetaStatusFiltro;
+    valor: number;
+    label: string;
+    icon: React.ComponentProps<typeof Ionicons>["name"];
+    semantic: "warning" | "collection" | "neutral" | "success";
+  }> = [
+    { key: "pendente", valor: resumo.pendentes, label: "Pendentes", icon: "time-outline", semantic: "warning" },
+    { key: "em_coleta", valor: resumo.em_coleta, label: "Em coleta", icon: "bicycle-outline", semantic: "collection" },
+    {
+      key: "sem_volume",
+      valor: resumo.sem_volume ?? 0,
+      label: "Sem volume",
+      icon: "remove-circle-outline",
+      semantic: "neutral",
+    },
+    { key: "coletado", valor: resumo.coletadas, label: "Coletadas", icon: "checkmark-circle-outline", semantic: "success" },
+  ];
+
+  const filtroChips: ReadonlyArray<readonly [Filtro, string]> = [
+    ["todos", "Todas"],
+    ...(mostrarBannerAColetar ? ([["a_coletar", "A coletar"]] as const) : []),
+    ["pendente", "Pendentes"],
+    ["em_coleta", "Em coleta"],
+    ["sem_volume", "Sem volume"],
+    ["coletado", "Coletadas"],
   ];
 
   return (
@@ -593,13 +665,13 @@ export default function ConsultarColetasScreen() {
       >
         <Text style={styles.periodoLabel}>{labelColetaPeriodo(periodo)}</Text>
 
-        {resumoAColetar ? (
+        {mostrarBannerAColetar && resumoAColetar ? (
           <Pressable
             style={[styles.aColetarBanner, filtro === "a_coletar" && styles.aColetarBannerAtivo]}
-                onPress={() => {
-                  setExpandidas([]);
-                  setFiltro((atual) => (atual === "a_coletar" ? "todos" : "a_coletar"));
-                }}
+            onPress={() => {
+              setExpandidas([]);
+              setFiltro((atual) => (atual === "a_coletar" ? "todos" : "a_coletar"));
+            }}
             accessibilityRole="button"
             accessibilityLabel={`${resumoAColetar.total} pedidos a coletar nos sellers. Toque para filtrar`}
           >
@@ -630,25 +702,20 @@ export default function ConsultarColetasScreen() {
         ) : null}
 
         <View style={styles.resumo}>
-          {kpis.map((kpi) => {
-            const c = situacaoColetaBadgeColors(kpi.status);
-            const ativo = filtro === kpi.key;
-            return (
-              <Pressable
-                key={kpi.key}
-                style={[styles.kpi, { borderColor: c.border, backgroundColor: c.bg }, ativo && { borderWidth: 2 }]}
-                onPress={() => {
-                  setExpandidas([]);
-                  setFiltro((atual) => (atual === kpi.key ? "todos" : kpi.key));
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`Filtrar ${kpi.label}`}
-              >
-                <Text style={[styles.kpiValue, { color: c.fg }]}>{kpi.valor}</Text>
-                <Text style={[styles.kpiLabel, { color: c.fg }]}>{kpi.label}</Text>
-              </Pressable>
-            );
-          })}
+          {kpis.map((kpi) => (
+            <KpiCard
+              key={kpi.key}
+              title={kpi.label}
+              value={kpi.valor}
+              icon={kpi.icon}
+              semantic={kpi.semantic}
+              variant={filtro === kpi.key ? "filledSoft" : "tonal"}
+              onPress={() => {
+                setExpandidas([]);
+                setFiltro((atual) => (atual === kpi.key ? "todos" : kpi.key));
+              }}
+            />
+          ))}
         </View>
         <ColetaServicoBadges
           shopee={totaisServico.shopee}
@@ -657,28 +724,17 @@ export default function ConsultarColetasScreen() {
           total={totaisServico.total}
         />
         <View style={styles.filtros}>
-          {          (
-            [
-              ["todos", "Todas"],
-              ...(resumoAColetar ? ([["a_coletar", "A coletar"]] as const) : []),
-              ["pendente", "Pendentes"],
-              ["em_coleta", "Em coleta"],
-              ["sem_volume", "Sem volume"],
-              ["coletado", "Coletadas"],
-            ] as ReadonlyArray<readonly [Filtro, string]>
-          ).map(([valor, label]) => (
-              <Pressable
-                key={valor}
-                style={[styles.filtro, filtro === valor && styles.filtroAtivo]}
-                onPress={() => {
-                  setExpandidas([]);
-                  setFiltro(valor);
-                }}
-              >
-                <Text style={[styles.filtroText, filtro === valor && styles.filtroTextAtivo]}>{label}</Text>
-              </Pressable>
-            )
-          )}
+          {filtroChips.map(([valor, label]) => (
+            <FilterChip
+              key={valor}
+              label={label}
+              selected={filtro === valor}
+              onPress={() => {
+                setExpandidas([]);
+                setFiltro(valor);
+              }}
+            />
+          ))}
         </View>
         {loading && itens.length === 0 ? (
           <View style={styles.center}>
@@ -773,32 +829,32 @@ export default function ConsultarColetasScreen() {
                             {corrigiveis.map((p) => (
                               <Pressable
                                 key={p.id_participante || p.user_id}
-                                style={styles.btnCorrigir}
+                                style={styles.ctaWarning}
                                 onPress={() => abrirCorrecao(item, p)}
                                 accessibilityRole="button"
                                 accessibilityLabel={`Corrigir quantidades de ${p.username}`}
                               >
-                                <Text style={styles.btnCorrigirText}>Corrigir quantidades · {p.username}</Text>
+                                <Text style={styles.ctaWarningText}>Corrigir quantidades · {p.username}</Text>
                               </Pressable>
                             ))}
                             {dataOp === hojeOperacaoLocal() && isColetaPendente(item.status) && !item.id_execucao ? (
                               <Pressable
-                                style={styles.btnCorrigir}
+                                style={styles.ctaPrimary}
                                 onPress={() => abrirLeitura(item)}
                                 accessibilityRole="button"
                                 accessibilityLabel={`Registrar coleta de ${grupo.base} em ${formatDateLabel(dataOp)}`}
                               >
-                                <Text style={styles.btnCorrigirText}>Registrar coleta</Text>
+                                <Text style={styles.ctaPrimaryText}>Registrar</Text>
                               </Pressable>
                             ) : null}
                             {podeAtalhoManual(item) ? (
                               <Pressable
-                                style={styles.btnCorrigir}
+                                style={styles.ctaPrimary}
                                 onPress={() => abrirManual(item)}
                                 accessibilityRole="button"
                                 accessibilityLabel={`Registrar coleta de ${grupo.base} em ${formatDateLabel(dataOp)}`}
                               >
-                                <Text style={styles.btnCorrigirText}>Registrar coleta</Text>
+                                <Text style={styles.ctaPrimaryText}>Registrar</Text>
                               </Pressable>
                             ) : null}
                           </View>
@@ -819,8 +875,11 @@ export default function ConsultarColetasScreen() {
           );
           const cardKey = `${item.base_id}-${dataOp || item.id_execucao || "x"}`;
 
-          const cabecalho = (
-            <>
+          return (
+            <View
+              key={cardKey}
+              style={[styles.card, podeRegistrar && styles.cardPendente, totalAColetar(item) > 0 && styles.cardComPendencia]}
+            >
               <View style={styles.row}>
                 <View style={styles.titleWrap}>
                   <Text style={styles.title}>{item.base}</Text>
@@ -859,59 +918,44 @@ export default function ConsultarColetasScreen() {
                     ? "Marcado como sem volume"
                     : "Ninguém iniciou esta coleta"}
               </Text>
-              <View style={{ marginTop: 10 }}>
-                <ColetaServicoBadges
-                  shopee={item.shopee}
-                  mercadoLivre={item.mercado_livre}
-                  avulso={item.avulso}
-                  total={item.total}
-                />
-              </View>
-            </>
-          );
-
-          return (
-            <View
-              key={cardKey}
-              style={[styles.card, podeRegistrar && styles.cardPendente, totalAColetar(item) > 0 && styles.cardComPendencia]}
-            >
+              <ColetaServicoBadges
+                shopee={item.shopee}
+                mercadoLivre={item.mercado_livre}
+                avulso={item.avulso}
+                total={item.total}
+              />
               {podeRegistrar ? (
                 <Pressable
+                  style={styles.ctaPrimary}
                   onPress={() => abrirLeitura(item)}
                   accessibilityRole="button"
                   accessibilityLabel={`Registrar coleta de ${item.base}`}
                 >
-                  {cabecalho}
-                  <Text style={styles.atalho}>Toque para registrar nesta {entidadeLabelLower}</Text>
+                  <Text style={styles.ctaPrimaryText}>Registrar</Text>
                 </Pressable>
-              ) : (
-                <>
-                  {cabecalho}
-                  {pendente && !podeRegistrar ? (
-                    podeAtalhoManual(item) ? (
-                      <Pressable
-                        style={styles.btnCorrigir}
-                        onPress={() => abrirManual(item)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Registrar coleta de ${item.base} em ${formatDateLabel(dataOp)}`}
-                      >
-                        <Text style={styles.btnCorrigirText}>Registrar coleta</Text>
-                      </Pressable>
-                    ) : (
-                      <Text style={styles.muted}>Registro disponível apenas para o dia de hoje.</Text>
-                    )
-                  ) : null}
-                </>
-              )}
+              ) : pendente ? (
+                podeAtalhoManual(item) ? (
+                  <Pressable
+                    style={styles.ctaPrimary}
+                    onPress={() => abrirManual(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Registrar coleta de ${item.base} em ${formatDateLabel(dataOp)}`}
+                  >
+                    <Text style={styles.ctaPrimaryText}>Registrar</Text>
+                  </Pressable>
+                ) : (
+                  <Text style={styles.muted}>Registro disponível apenas para o dia de hoje.</Text>
+                )
+              ) : null}
               {corrigiveis.map((p) => (
                 <Pressable
                   key={p.id_participante || p.user_id}
-                  style={styles.btnCorrigir}
+                  style={styles.ctaWarning}
                   onPress={() => abrirCorrecao(item, p)}
                   accessibilityRole="button"
                   accessibilityLabel={`Corrigir quantidades de ${p.username}`}
                 >
-                  <Text style={styles.btnCorrigirText}>Corrigir quantidades · {p.username}</Text>
+                  <Text style={styles.ctaWarningText}>Corrigir quantidades · {p.username}</Text>
                 </Pressable>
               ))}
             </View>
