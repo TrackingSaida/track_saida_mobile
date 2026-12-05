@@ -46,6 +46,10 @@ export type InicioStackParamList = {
         status?: string;
         de?: string;
         ate?: string;
+        /** Nome do entregador (filtro GET /saidas/listar?entregador=). */
+        motoboyNome?: string;
+        /** Força reaplicar o mesmo filtro (atalho repetido do Acompanhamento). */
+        filtroTs?: number;
         /** Códigos da sessão de leitura (lista fechada). */
         codigos?: string[];
         /** Itens ricos da sessão (serviço + motivo do erro). */

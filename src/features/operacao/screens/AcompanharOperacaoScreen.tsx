@@ -37,6 +37,7 @@ import {
   type AcompanhamentoTotais,
 } from "../acompanhamentoApi";
 import {
+  abrirConsultaAcompanhamento,
   applyQuickFilterForAgrupar,
   computeTriagemCounts,
   emptyMessageForFilter,
@@ -525,6 +526,10 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                 semantic="success"
                 variant="filledSoft"
                 progress={entreguesPct}
+                microLabel="Ver pedidos →"
+                onPress={() =>
+                  abrirConsultaAcompanhamento(navigation, { data: dataRef, status: "entregue" })
+                }
               />
               <KpiCard
                 title="Em rota"
@@ -534,6 +539,10 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                 semantic="route"
                 variant="tonal"
                 progress={emRotaPct}
+                microLabel="Ver pedidos →"
+                onPress={() =>
+                  abrirConsultaAcompanhamento(navigation, { data: dataRef, status: "saiu" })
+                }
               />
               <KpiCard
                 title="Ocorrências"
@@ -543,6 +552,10 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                 semantic="danger"
                 variant="tonal"
                 progress={ocorrenciasPct}
+                microLabel="Ver pedidos →"
+                onPress={() =>
+                  abrirConsultaAcompanhamento(navigation, { data: dataRef, status: "ausente" })
+                }
               />
               {!listFilterActive && totais.entrada_habilitada ? (
                 <KpiCard
