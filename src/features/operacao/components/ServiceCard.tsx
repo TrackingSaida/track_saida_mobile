@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { ComponentProps } from "react";
 import { useThemeColors } from "../../../theme/colors";
@@ -13,6 +13,7 @@ type IoniconName = ComponentProps<typeof Ionicons>["name"];
 type Metric = {
   label: string;
   value: number;
+  onPress?: () => void;
 };
 
 type Props = {
@@ -80,9 +81,18 @@ export default function ServiceCard({
           alignItems: "center",
           marginBottom: 4,
           gap: 8,
+          minHeight: 28,
+        },
+        rowPressable: {
+          borderRadius: radius.sm,
+          paddingVertical: 2,
+          paddingHorizontal: 4,
+          marginHorizontal: -4,
         },
         label: { fontSize: 13, color: colors.textSecondary, flexShrink: 1 },
         value: { fontSize: 14, fontWeight: "700", color: colors.text },
+        valueLink: { color: colors.primary },
+        cta: { fontSize: 11, fontWeight: "700", color: colors.primary },
         taxaWrap: { marginTop: space.sm },
         taxaRow: {
           flexDirection: "row",
@@ -121,12 +131,36 @@ export default function ServiceCard({
           {name}
         </AppText>
       </View>
-      {metrics.map((metric) => (
-        <View key={metric.label} style={styles.row}>
-          <AppText style={styles.label}>{metric.label}</AppText>
-          <AppText style={styles.value}>{formatInteger(metric.value)}</AppText>
-        </View>
-      ))}
+      {metrics.map((metric) => {
+        const valueBlock = (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <AppText style={[styles.value, metric.onPress ? styles.valueLink : null]}>
+              {formatInteger(metric.value)}
+            </AppText>
+            {metric.onPress ? <AppText style={styles.cta}>Ver →</AppText> : null}
+          </View>
+        );
+        if (metric.onPress) {
+          return (
+            <Pressable
+              key={metric.label}
+              style={[styles.row, styles.rowPressable]}
+              onPress={metric.onPress}
+              accessibilityRole="button"
+              accessibilityLabel={`${metric.label}: ${formatInteger(metric.value)}. Ver na consulta`}
+            >
+              <AppText style={styles.label}>{metric.label}</AppText>
+              {valueBlock}
+            </Pressable>
+          );
+        }
+        return (
+          <View key={metric.label} style={styles.row}>
+            <AppText style={styles.label}>{metric.label}</AppText>
+            {valueBlock}
+          </View>
+        );
+      })}
       {showTaxa ? (
         <View style={styles.taxaWrap}>
           <View style={styles.taxaRow}>

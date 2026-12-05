@@ -48,7 +48,9 @@ export type InicioStackParamList = {
         ate?: string;
         /** Nome do entregador (filtro GET /saidas/listar?entregador=). */
         motoboyNome?: string;
-        /** Força reaplicar o mesmo filtro (atalho repetido do Acompanhamento). */
+        /** Serviço (Shopee / Mercado Livre / Avulso → GET /saidas/listar?servico=). */
+        servico?: string;
+        /** Força reaplicar o mesmo filtro (atalho repetido). */
         filtroTs?: number;
         /** Códigos da sessão de leitura (lista fechada). */
         codigos?: string[];

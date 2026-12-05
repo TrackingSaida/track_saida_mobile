@@ -420,3 +420,37 @@ export function abrirConsultaAcompanhamento(navigation: NavComParent, args: Abri
     },
   });
 }
+
+/** Status de atalho dos Indicadores → Consulta. */
+export type ConsultaIndicadoresStatus =
+  | ConsultaAcompanhamentoStatus
+  | "ainda_na_base"
+  | "saidas"
+  | "cancelado";
+
+export type AbrirConsultaIndicadoresArgs = {
+  de: string;
+  ate: string;
+  status?: ConsultaIndicadoresStatus;
+  /** Rótulo de UI: Shopee | Mercado Livre | Avulso */
+  servico?: string;
+};
+
+/** Abre Consulta a partir dos Indicadores (período + status + serviço). */
+export function abrirConsultaIndicadores(navigation: NavComParent, args: AbrirConsultaIndicadoresArgs) {
+  const de = String(args.de || "").trim();
+  const ate = String(args.ate || "").trim();
+  if (!de || !ate) return;
+  const servico = String(args.servico || "").trim();
+  const tabNav = navigation.getParent?.();
+  tabNav?.navigate("Inicio", {
+    screen: "ConsultaCodigos",
+    params: {
+      de,
+      ate,
+      filtroTs: Date.now(),
+      ...(args.status ? { status: args.status } : {}),
+      ...(servico ? { servico } : {}),
+    },
+  });
+}
