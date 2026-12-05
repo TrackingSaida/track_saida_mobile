@@ -389,3 +389,34 @@ export function emptyMessageForFilter(filter: QuickFilterKey): string {
       return "Sem dados para a data selecionada.";
   }
 }
+
+/** Status alinhados aos atalhos da web (Registros) / normalize da Consulta. */
+export type ConsultaAcompanhamentoStatus = "entregue" | "saiu" | "ausente";
+
+export type AbrirConsultaAcompanhamentoArgs = {
+  data: string;
+  status?: ConsultaAcompanhamentoStatus;
+  motoboyNome?: string;
+};
+
+type NavComParent = {
+  getParent?: () => { navigate: (name: string, params?: Record<string, unknown>) => void } | undefined;
+};
+
+/** Abre Consulta de códigos na aba Início com filtros do Acompanhamento. */
+export function abrirConsultaAcompanhamento(navigation: NavComParent, args: AbrirConsultaAcompanhamentoArgs) {
+  const dia = String(args.data || "").trim();
+  if (!dia) return;
+  const nome = String(args.motoboyNome || "").trim();
+  const tabNav = navigation.getParent?.();
+  tabNav?.navigate("Inicio", {
+    screen: "ConsultaCodigos",
+    params: {
+      de: dia,
+      ate: dia,
+      filtroTs: Date.now(),
+      ...(args.status ? { status: args.status } : {}),
+      ...(nome ? { motoboyNome: nome } : {}),
+    },
+  });
+}

@@ -28,6 +28,7 @@ import {
   type AcompanhamentoServicoBreakdown,
 } from "../acompanhamentoApi";
 import {
+  abrirConsultaAcompanhamento,
   deriveStatus,
   fmtSLA,
   fmtUltimaEntrega,
@@ -274,7 +275,20 @@ export default function AcompanharMotoboyDiaScreen({ navigation, route }: Props)
         ) : (
           <>
             <View style={styles.kpiGrid}>
-              <KpiCard title="Pedidos" value={pedidos} icon="cube-outline" semantic="primary" variant="tonal" />
+              <KpiCard
+                title="Pedidos"
+                value={pedidos}
+                icon="cube-outline"
+                semantic="primary"
+                variant="tonal"
+                microLabel="Ver pedidos →"
+                onPress={() =>
+                  abrirConsultaAcompanhamento(navigation, {
+                    data,
+                    motoboyNome,
+                  })
+                }
+              />
               <KpiCard
                 title="Entregues"
                 value={entregues}
@@ -282,14 +296,44 @@ export default function AcompanharMotoboyDiaScreen({ navigation, route }: Props)
                 semantic="success"
                 variant="tonal"
                 progress={progressPct}
+                microLabel="Ver pedidos →"
+                onPress={() =>
+                  abrirConsultaAcompanhamento(navigation, {
+                    data,
+                    status: "entregue",
+                    motoboyNome,
+                  })
+                }
               />
-              <KpiCard title="Em rota" value={emRota} icon="navigate-outline" semantic="route" variant="tonal" />
+              <KpiCard
+                title="Em rota"
+                value={emRota}
+                icon="navigate-outline"
+                semantic="route"
+                variant="tonal"
+                microLabel="Ver pedidos →"
+                onPress={() =>
+                  abrirConsultaAcompanhamento(navigation, {
+                    data,
+                    status: "saiu",
+                    motoboyNome,
+                  })
+                }
+              />
               <KpiCard
                 title="Ocorrências"
                 value={ocorrencias}
                 icon="alert-circle-outline"
                 semantic="danger"
                 variant="tonal"
+                microLabel="Ver pedidos →"
+                onPress={() =>
+                  abrirConsultaAcompanhamento(navigation, {
+                    data,
+                    status: "ausente",
+                    motoboyNome,
+                  })
+                }
               />
             </View>
 
