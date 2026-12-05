@@ -87,7 +87,30 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return out;
 }
 
-type StatusFilterUi = "" | "Saiu para entrega" | "Entregue" | "ausente" | "NA_BASE" | "ainda_na_base";
+type StatusFilterUi =
+  | ""
+  | "Saiu para entrega"
+  | "Entregue"
+  | "ausente"
+  | "cancelado"
+  | "saidas"
+  | "NA_BASE"
+  | "ainda_na_base";
+
+/** Valor enviado a GET /saidas/listar (alias saídas = multi-status operacional). */
+function statusToApiParam(status: StatusFilterUi): string | undefined {
+  if (!status) return undefined;
+  if (status === "saidas") return "saiu,entregue,ausente";
+  // Dashboard conta cancelado e cancelada; o listar só agrupa "cancelado"/"cancelados".
+  if (status === "cancelado") return "cancelado,cancelada";
+  return status;
+}
+
+function formatYmdLabel(iso: string): string {
+  const [y, m, d] = iso.split("-");
+  if (!y || !m || !d) return iso;
+  return `${d}/${m}/${y}`;
+}
 
 function getPeriodRange(
   period: "none" | "today" | "7d",
@@ -140,8 +163,11 @@ function normalizeStatusFilter(raw: string | undefined): StatusFilterUi {
   }
   if (t === "na base") return "NA_BASE";
   if (t === "entregue") return "Entregue";
+  // Alias agregado dos Indicadores (antes de "saiu" genérico)
+  if (t === "saidas" || t === "saídas" || t === "saidas operacionais") return "saidas";
   if (t.includes("saiu") || t === "em rota") return "Saiu para entrega";
   if (t === "ausente" || t.includes("ocorr") || t === "ausencia" || t === "ausência") return "ausente";
+  if (t === "cancelado" || t === "cancelada" || t === "cancelados") return "cancelado";
   return "";
 }
 
@@ -153,10 +179,14 @@ function statusFilterLabel(status: StatusFilterUi): string {
       return "Entregue";
     case "ausente":
       return "Ocorrência";
+    case "cancelado":
+      return "Cancelado";
+    case "saidas":
+      return "Saídas";
     case "NA_BASE":
       return "Na base";
     case "ainda_na_base":
-      return "Na base";
+      return "Na base + coletado";
     default:
       return "";
   }
@@ -240,6 +270,8 @@ export default function ConsultaCodigosScreen() {
   const [forcedRange, setForcedRange] = useState<{ de: string; ate: string } | null>(null);
   /** Entregador imposto por deep-link (Acompanhamento); limpa com Limpar filtros. */
   const [forcedEntregador, setForcedEntregador] = useState<string | null>(null);
+  /** Serviço imposto por deep-link (Indicadores). */
+  const [forcedServico, setForcedServico] = useState<string | null>(null);
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
   const [draftStatus, setDraftStatus] = useState<StatusFilterUi>("");
   const [draftPeriod, setDraftPeriod] = useState<"none" | "today" | "7d">("none");
@@ -301,22 +333,27 @@ export default function ConsultaCodigosScreen() {
     if (appliedStatus) count += 1;
     if (appliedPeriod !== "none" || forcedRange) count += 1;
     if (forcedEntregador) count += 1;
+    if (forcedServico) count += 1;
     return count;
-  }, [appliedStatus, appliedPeriod, forcedRange, forcedEntregador]);
+  }, [appliedStatus, appliedPeriod, forcedRange, forcedEntregador, forcedServico]);
 
   const contextoFiltroExterno = useMemo(() => {
     // Só banner de deep-link (Acompanhamento / Indicadores), não filtro manual.
-    if (!forcedEntregador && !forcedRange) return null;
+    if (!forcedEntregador && !forcedServico && !forcedRange) return null;
     const parts: string[] = [];
+    if (forcedServico) parts.push(forcedServico);
     if (forcedEntregador) parts.push(forcedEntregador);
     if (forcedRange?.de) {
-      const [y, m, d] = forcedRange.de.split("-");
-      parts.push(y && m && d ? `${d}/${m}/${y}` : forcedRange.de);
+      const dateLbl =
+        forcedRange.de === forcedRange.ate
+          ? formatYmdLabel(forcedRange.de)
+          : `${formatYmdLabel(forcedRange.de)} → ${formatYmdLabel(forcedRange.ate)}`;
+      parts.push(dateLbl);
     }
     const statusLbl = statusFilterLabel(appliedStatus);
     if (statusLbl) parts.push(statusLbl);
     return parts.length ? parts.join(" · ") : null;
-  }, [appliedStatus, forcedEntregador, forcedRange]);
+  }, [appliedStatus, forcedEntregador, forcedServico, forcedRange]);
 
   const styles = useMemo(
     () =>
@@ -620,10 +657,17 @@ export default function ConsultaCodigosScreen() {
         statusOverride?: StatusFilterUi;
         rangeOverride?: { de?: string; ate?: string } | null;
         entregadorOverride?: string | null;
+        servicoOverride?: string | null;
       }
     ): ListSaidasParams => {
-      const { codigoOverride, statusOverride, rangeOverride, entregadorOverride, ...rest } =
-        override ?? {};
+      const {
+        codigoOverride,
+        statusOverride,
+        rangeOverride,
+        entregadorOverride,
+        servicoOverride,
+        ...rest
+      } = override ?? {};
       const range =
         rangeOverride === null
           ? {}
@@ -636,19 +680,21 @@ export default function ConsultaCodigosScreen() {
       const statusVal = statusOverride !== undefined ? statusOverride : appliedStatus;
       const entregadorVal =
         entregadorOverride !== undefined ? entregadorOverride : forcedEntregador;
+      const servicoVal = servicoOverride !== undefined ? servicoOverride : forcedServico;
       return {
-        status: statusVal || undefined,
+        status: statusToApiParam(statusVal),
         de: range.de,
         ate: range.ate,
         limit: 50,
         offset: 0,
         sort: "recentes",
         entregador: entregadorVal || undefined,
+        servico: servicoVal || undefined,
         ...rest,
         codigo: codigoTrim,
       };
     },
-    [searchInput, appliedStatus, appliedPeriod, forcedRange, forcedEntregador]
+    [searchInput, appliedStatus, appliedPeriod, forcedRange, forcedEntregador, forcedServico]
   );
 
   const executarBusca = useCallback(
@@ -660,6 +706,7 @@ export default function ConsultaCodigosScreen() {
         statusOverride?: StatusFilterUi;
         rangeOverride?: { de?: string; ate?: string } | null;
         entregadorOverride?: string | null;
+        servicoOverride?: string | null;
       }
     ): Promise<boolean> => {
       if (!podeLerSaida) {
@@ -683,12 +730,15 @@ export default function ConsultaCodigosScreen() {
               : getPeriodRange(appliedPeriod, forcedRange);
         const entregadorVal =
           opts?.entregadorOverride !== undefined ? opts.entregadorOverride : forcedEntregador;
+        const servicoVal =
+          opts?.servicoOverride !== undefined ? opts.servicoOverride : forcedServico;
         const baseParams: Omit<ListSaidasParams, "codigo" | "codigoExato" | "localizar"> = {
-          status: statusVal || undefined,
+          status: statusToApiParam(statusVal),
           de: range.de,
           ate: range.ate,
           sort: "recentes",
           entregador: entregadorVal || undefined,
+          servico: servicoVal || undefined,
         };
         const raw = opts?.codigoOverride !== undefined ? opts.codigoOverride : searchInput;
         const parsed = parseCodigoQrRaw(String(raw || ""));
@@ -701,6 +751,7 @@ export default function ConsultaCodigosScreen() {
             statusOverride: opts?.statusOverride,
             rangeOverride: opts?.rangeOverride,
             entregadorOverride: opts?.entregadorOverride,
+            servicoOverride: opts?.servicoOverride,
           });
           const res = await listSaidas(params);
           let rows = filtrarSaidasPelaSubBaseDoUsuario(res.rows ?? [], currentUser?.sub_base);
@@ -717,6 +768,7 @@ export default function ConsultaCodigosScreen() {
             statusOverride: opts?.statusOverride,
             rangeOverride: opts?.rangeOverride,
             entregadorOverride: opts?.entregadorOverride,
+            servicoOverride: opts?.servicoOverride,
           });
           const res = await listSaidas(params);
           let rows = filtrarSaidasPelaSubBaseDoUsuario(res.rows ?? [], currentUser?.sub_base);
@@ -784,6 +836,7 @@ export default function ConsultaCodigosScreen() {
       appliedPeriod,
       forcedRange,
       forcedEntregador,
+      forcedServico,
     ]
   );
 
@@ -807,6 +860,7 @@ export default function ConsultaCodigosScreen() {
       setAppliedPeriod("none");
       setForcedRange(null);
       setForcedEntregador(null);
+      setForcedServico(null);
       try {
         const unique = uniqueCodigosUpper(codigos);
         const metaByCode = new Map<
@@ -880,10 +934,13 @@ export default function ConsultaCodigosScreen() {
     }
     const motoboyNomeParam =
       typeof params.motoboyNome === "string" ? params.motoboyNome.trim() : "";
-    const hasFilter = Boolean(params.status || params.de || params.ate || motoboyNomeParam);
+    const servicoParam = typeof params.servico === "string" ? params.servico.trim() : "";
+    const hasFilter = Boolean(
+      params.status || params.de || params.ate || motoboyNomeParam || servicoParam
+    );
     if (!hasFilter) return;
     const filtroTs = typeof params.filtroTs === "number" ? params.filtroTs : 0;
-    const key = `${params.status || ""}|${params.de || ""}|${params.ate || ""}|${motoboyNomeParam}|${filtroTs}`;
+    const key = `${params.status || ""}|${params.de || ""}|${params.ate || ""}|${motoboyNomeParam}|${servicoParam}|${filtroTs}`;
     if (lastRouteFilterKeyRef.current === key) return;
     setSessaoOrigem(null);
     setSessaoCodigos(null);
@@ -893,6 +950,7 @@ export default function ConsultaCodigosScreen() {
     const range = de && ate ? { de, ate } : null;
     setAppliedStatus(status);
     setForcedEntregador(motoboyNomeParam || null);
+    setForcedServico(servicoParam || null);
     if (range) {
       setForcedRange(range);
       const today = formatYmd(new Date());
@@ -905,6 +963,7 @@ export default function ConsultaCodigosScreen() {
       statusOverride: status,
       rangeOverride: range,
       entregadorOverride: motoboyNomeParam || null,
+      servicoOverride: servicoParam || null,
     }).then((started) => {
       if (started) lastRouteFilterKeyRef.current = key;
     });
@@ -958,11 +1017,12 @@ export default function ConsultaCodigosScreen() {
       const range = getPeriodRange(appliedPeriod, forcedRange);
       const { message, codigosCount } = await buildShareConsultaMessage(
         {
-          status: appliedStatus || undefined,
+          status: statusToApiParam(appliedStatus),
           de: range.de,
           ate: range.ate,
           sort: "recentes",
           entregador: forcedEntregador || undefined,
+          servico: forcedServico || undefined,
         },
         total
       );
@@ -986,6 +1046,7 @@ export default function ConsultaCodigosScreen() {
     appliedStatus,
     buscaComCodigoExato,
     forcedEntregador,
+    forcedServico,
     forcedRange,
     podeLerSaida,
     results.length,
@@ -1828,16 +1889,19 @@ export default function ConsultaCodigosScreen() {
         onApply={() => {
           const limparTudo = !draftStatus && draftPeriod === "none";
           const nextEntregador = limparTudo ? null : forcedEntregador;
+          const nextServico = limparTudo ? null : forcedServico;
           setAppliedStatus(draftStatus);
           setAppliedPeriod(draftPeriod);
           setForcedRange(null);
           setForcedEntregador(nextEntregador);
+          setForcedServico(nextServico);
           setFilterSheetVisible(false);
           lastRouteFilterKeyRef.current = "";
           void executarBusca(0, {
             statusOverride: draftStatus,
             rangeOverride: draftPeriod === "none" ? null : getPeriodRange(draftPeriod, null),
             entregadorOverride: nextEntregador,
+            servicoOverride: nextServico,
           });
         }}
       >
@@ -1847,9 +1911,11 @@ export default function ConsultaCodigosScreen() {
             [
               { key: "" as const, label: "Todos" },
               { key: "ainda_na_base" as const, label: "Na base" },
+              { key: "saidas" as const, label: "Saídas" },
               { key: "Saiu para entrega" as const, label: "Em rota" },
               { key: "Entregue" as const, label: "Entregue" },
               { key: "ausente" as const, label: "Ocorrência" },
+              { key: "cancelado" as const, label: "Cancelado" },
             ] as const
           ).map((opt) => (
             <TouchableOpacity
