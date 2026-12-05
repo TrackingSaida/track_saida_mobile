@@ -6,7 +6,6 @@ import {
   RefreshControl,
   ActivityIndicator,
   Platform,
-  Pressable,
 } from "react-native";
 import { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -49,7 +48,6 @@ import {
   volumeQueEntrouAprox,
 } from "../utils/volumeQueEntrou";
 import { abrirConsultaIndicadores } from "../utils/acompanhamentoOperational";
-import { formatInteger } from "../utils/dashboardFormat";
 
 type Props = NativeStackScreenProps<StaffStackParamList, "IndicadoresOperacao">;
 
@@ -92,7 +90,6 @@ export default function IndicadoresOperacaoScreen({ navigation }: Props) {
   const [mpNaBase, setMpNaBase] = useState<DashboardMarketplaceItem[]>([]);
   const [mpCancelados, setMpCancelados] = useState<DashboardMarketplaceItem[]>([]);
   const [mpColetas, setMpColetas] = useState<DashboardMarketplaceItem[]>([]);
-  const [gapEntradaSaida, setGapEntradaSaida] = useState(0);
   const [canceladosAposEntrada, setCanceladosAposEntrada] = useState(0);
 
   const styles = useMemo(
@@ -117,46 +114,6 @@ export default function IndicadoresOperacaoScreen({ navigation }: Props) {
           padding: space.md,
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: colors.border,
-        },
-        conciliaCard: {
-          marginTop: space.md,
-          backgroundColor: colors.backgroundCard,
-          borderRadius: radius.lg,
-          padding: space.md,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: colors.border,
-        },
-        conciliaTitle: {
-          fontSize: 13,
-          fontWeight: "800",
-          color: colors.text,
-          marginBottom: 8,
-        },
-        conciliaRow: {
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 8,
-          marginBottom: 8,
-        },
-        conciliaChip: {
-          paddingVertical: 6,
-          paddingHorizontal: 10,
-          borderRadius: radius.sm,
-          backgroundColor: colors.inputBackground,
-          borderWidth: 1,
-          borderColor: colors.border,
-        },
-        conciliaChipLink: {
-          borderColor: colors.primary,
-          backgroundColor: colors.primarySoft,
-        },
-        conciliaChipLabel: { fontSize: 11, color: colors.textSecondary, fontWeight: "600" },
-        conciliaChipValue: { fontSize: 14, fontWeight: "800", color: colors.text, marginTop: 2 },
-        conciliaChipValueLink: { color: colors.primary },
-        conciliaNote: {
-          fontSize: 12,
-          color: colors.textSecondary,
-          lineHeight: 17,
         },
       }),
     [colors]
@@ -184,14 +141,6 @@ export default function IndicadoresOperacaoScreen({ navigation }: Props) {
           setMpEntradas(saidas.entrada.por_marketplace || []);
           setMpNaBase(saidas.entrada.ainda_na_base_por_marketplace || []);
           setMpCancelados(saidas.entrada.cancelados_apos_entrada_por_marketplace || []);
-          setGapEntradaSaida(
-            saidas.entrada.gap_entrada_saida != null
-              ? Number(saidas.entrada.gap_entrada_saida)
-              : Math.max(
-                  0,
-                  Number(saidas.entrada.volume_que_entrou || 0) - Number(saidas.entrada.total_saidas || 0)
-                )
-          );
           setCanceladosAposEntrada(Number(saidas.entrada.cancelados_apos_entrada || 0));
           if (saidas.entrada.volume_que_entrou != null) {
             setVolumeQueEntrou(Number(saidas.entrada.volume_que_entrou || 0));
@@ -212,7 +161,6 @@ export default function IndicadoresOperacaoScreen({ navigation }: Props) {
           setMpEntradas([]);
           setMpNaBase([]);
           setMpCancelados([]);
-          setGapEntradaSaida(0);
           setCanceladosAposEntrada(0);
           if (!mostrarColeta) setVolumeQueEntrou(0);
         }
@@ -400,75 +348,21 @@ export default function IndicadoresOperacaoScreen({ navigation }: Props) {
                   }
                 />
               ) : null}
+              {mostrarEntrada ? (
+                <KpiCard
+                  title="Cancelados"
+                  value={canceladosAposEntrada}
+                  subtitle="Após entrada no período"
+                  icon="close-circle-outline"
+                  semantic="danger"
+                  variant="tonal"
+                  microLabel={canceladosAposEntrada > 0 ? "Ver pedidos →" : undefined}
+                  onPress={
+                    canceladosAposEntrada > 0 ? () => abrirConsultaCancelados() : undefined
+                  }
+                />
+              ) : null}
             </View>
-
-            {mostrarEntrada ? (
-              <View style={styles.conciliaCard}>
-                <AppText style={styles.conciliaTitle}>Conciliação do período</AppText>
-                <View style={styles.conciliaRow}>
-                  <View style={styles.conciliaChip}>
-                    <AppText style={styles.conciliaChipLabel}>Entrou</AppText>
-                    <AppText style={styles.conciliaChipValue}>{formatInteger(volumeQueEntrou)}</AppText>
-                  </View>
-                  <Pressable
-                    style={[styles.conciliaChip, totalSaidas > 0 && styles.conciliaChipLink]}
-                    onPress={totalSaidas > 0 ? () => abrirConsultaSaidas() : undefined}
-                    disabled={totalSaidas <= 0}
-                    accessibilityRole={totalSaidas > 0 ? "button" : undefined}
-                  >
-                    <AppText style={styles.conciliaChipLabel}>Saídas</AppText>
-                    <AppText
-                      style={[styles.conciliaChipValue, totalSaidas > 0 && styles.conciliaChipValueLink]}
-                    >
-                      {formatInteger(totalSaidas)}
-                    </AppText>
-                  </Pressable>
-                  <View style={styles.conciliaChip}>
-                    <AppText style={styles.conciliaChipLabel}>Faltam sair</AppText>
-                    <AppText style={styles.conciliaChipValue}>{formatInteger(gapEntradaSaida)}</AppText>
-                  </View>
-                  <Pressable
-                    style={[styles.conciliaChip, aindaNaBase > 0 && styles.conciliaChipLink]}
-                    onPress={
-                      aindaNaBase > 0
-                        ? () => abrirConsultaNaBase(periodo.dataInicio, periodo.dataFim)
-                        : undefined
-                    }
-                    disabled={aindaNaBase <= 0}
-                    accessibilityRole={aindaNaBase > 0 ? "button" : undefined}
-                  >
-                    <AppText style={styles.conciliaChipLabel}>Ainda na base</AppText>
-                    <AppText
-                      style={[styles.conciliaChipValue, aindaNaBase > 0 && styles.conciliaChipValueLink]}
-                    >
-                      {formatInteger(aindaNaBase)}
-                    </AppText>
-                  </Pressable>
-                  <Pressable
-                    style={[styles.conciliaChip, canceladosAposEntrada > 0 && styles.conciliaChipLink]}
-                    onPress={
-                      canceladosAposEntrada > 0 ? () => abrirConsultaCancelados() : undefined
-                    }
-                    disabled={canceladosAposEntrada <= 0}
-                    accessibilityRole={canceladosAposEntrada > 0 ? "button" : undefined}
-                  >
-                    <AppText style={styles.conciliaChipLabel}>Cancelados</AppText>
-                    <AppText
-                      style={[
-                        styles.conciliaChipValue,
-                        canceladosAposEntrada > 0 && styles.conciliaChipValueLink,
-                      ]}
-                    >
-                      {formatInteger(canceladosAposEntrada)}
-                    </AppText>
-                  </Pressable>
-                </View>
-                <AppText style={styles.conciliaNote}>
-                  Ainda na base não é Entrou − Saídas: usa o estoque do dia (na base/coletado). O gap
-                  “Faltam sair” usa o volume que entrou no período.
-                </AppText>
-              </View>
-            ) : null}
 
             {mostrarEntrada && aindaNaBaseDetalhe.length > 0 ? (
               <BaseByDayCard
