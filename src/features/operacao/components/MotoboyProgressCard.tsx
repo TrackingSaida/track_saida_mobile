@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { StyleSheet, TouchableOpacity, View } from "react-native";
+import { Image, StyleSheet, TouchableOpacity, View } from "react-native";
 import { useThemeColors } from "../../../theme/colors";
 import { radius, space } from "../../../theme/spacing";
 import { useSemanticTones, type SemanticKey } from "../../../theme/semantic";
@@ -16,7 +16,6 @@ import {
 } from "../utils/acompanhamentoOperational";
 import SegmentedProgressBar from "./SegmentedProgressBar";
 import StatusBadge from "./StatusBadge";
-import ServiceChip from "./ServiceChip";
 
 const STATUS_SEMANTIC: Record<MotoboyStatusKey, SemanticKey> = {
   sem_entrega: "route",
@@ -26,6 +25,11 @@ const STATUS_SEMANTIC: Record<MotoboyStatusKey, SemanticKey> = {
   em_andamento: "primary",
   critico: "danger",
 };
+
+const LOGO_CANAL = {
+  "Mercado Livre": require("../../../../assets/canais/mercado-livre.png"),
+  Shopee: require("../../../../assets/canais/shopee.png"),
+} as const;
 
 type Props = {
   row: AcompanhamentoItem;
@@ -125,10 +129,39 @@ export default function MotoboyProgressCard({ row, onPress }: Props) {
           marginTop: 2,
         },
         bar: { marginTop: 10, marginBottom: 8 },
-        chips: {
+        servicos: {
           flexDirection: "row",
           flexWrap: "wrap",
-          gap: 6,
+          alignItems: "center",
+          gap: 10,
+        },
+        servicoItem: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+        },
+        logo: {
+          width: 22,
+          height: 22,
+          borderRadius: 5,
+        },
+        servicoCount: {
+          fontSize: 13,
+          fontWeight: "800",
+          color: colors.text,
+        },
+        avulsoChip: {
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+          borderRadius: radius.full,
+          backgroundColor: tones.marketplaceAvulso.bg,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: tones.marketplaceAvulso.border,
+        },
+        avulsoText: {
+          fontSize: 11,
+          fontWeight: "700",
+          color: tones.marketplaceAvulso.fg,
         },
       }),
     [colors, tones]
@@ -185,13 +218,26 @@ export default function MotoboyProgressCard({ row, onPress }: Props) {
         />
       </View>
       {hasServicos ? (
-        <View style={styles.chips}>
-          {shopee > 0 ? (
-            <ServiceChip label="Shopee" value={shopee} semantic="marketplaceShopee" />
+        <View style={styles.servicos}>
+          {ml > 0 ? (
+            <View
+              style={styles.servicoItem}
+              accessibilityLabel={`Mercado Livre ${formatInteger(ml)}`}
+            >
+              <Image source={LOGO_CANAL["Mercado Livre"]} style={styles.logo} />
+              <AppText style={styles.servicoCount}>{formatInteger(ml)}</AppText>
+            </View>
           ) : null}
-          {ml > 0 ? <ServiceChip label="ML" value={ml} semantic="marketplaceML" /> : null}
+          {shopee > 0 ? (
+            <View style={styles.servicoItem} accessibilityLabel={`Shopee ${formatInteger(shopee)}`}>
+              <Image source={LOGO_CANAL.Shopee} style={styles.logo} />
+              <AppText style={styles.servicoCount}>{formatInteger(shopee)}</AppText>
+            </View>
+          ) : null}
           {avulso > 0 ? (
-            <ServiceChip label="Avulso" value={avulso} semantic="marketplaceAvulso" />
+            <View style={styles.avulsoChip} accessibilityLabel={`Avulso ${formatInteger(avulso)}`}>
+              <AppText style={styles.avulsoText}>Avulso {formatInteger(avulso)}</AppText>
+            </View>
           ) : null}
         </View>
       ) : null}

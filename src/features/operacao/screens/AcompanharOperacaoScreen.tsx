@@ -5,19 +5,19 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Modal,
   Pressable,
   RefreshControl,
-  Platform,
 } from "react-native";
-import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
+import type { DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { Ionicons } from "@expo/vector-icons";
 import * as SecureStore from "expo-secure-store";
 import ScreenHeaderBar from "../../../components/ScreenHeaderBar";
 import AppText from "../../../components/ui/AppText";
 import OperacaoFilterButton from "../components/OperacaoFilterButton";
+import { OperacaoPeriodoFilterSheet } from "../components/OperacaoFilterSheet";
 import OperacaoEmptyState from "../components/OperacaoEmptyState";
 import FilterChip from "../components/FilterChip";
 import KpiCard from "../components/KpiCard";
@@ -48,7 +48,35 @@ import {
 } from "../utils/acompanhamentoOperational";
 import { formatPersonName } from "../../../utils/personName";
 import { formatInteger, formatPercent, ratioPercentOrZero, barPercent } from "../utils/dashboardFormat";
-import { formatDateLabel, formatYmd, parseYmd } from "../utils/periodoConsulta";
+import {
+  buildPeriodo,
+  formatDateLabel,
+  formatYmd,
+  type PeriodoConsulta,
+  type PeriodoPreset,
+} from "../utils/periodoConsulta";
+
+const DIA_PRESETS: { key: PeriodoPreset; label: string; icon?: "calendar-outline" }[] = [
+  { key: "hoje", label: "Hoje" },
+  { key: "ontem", label: "Ontem" },
+  { key: "outro", label: "Outro dia", icon: "calendar-outline" },
+];
+
+type FilterSectionKey = "situacao" | "ordenacao" | "visao";
+
+function sumOperacional(list: AcompanhamentoItem[]) {
+  return list.reduce(
+    (acc, r) => ({
+      pedidos: acc.pedidos + (r.pedidos || 0),
+      entregues: acc.entregues + (r.entregues || 0),
+      em_rota: acc.em_rota + (r.em_rota || 0),
+      ausente_ou_ocorrencias: acc.ausente_ou_ocorrencias + (r.ausente_ou_ocorrencias || 0),
+      entregues_d0: acc.entregues_d0 + (r.entregues_d0 || 0),
+      entregues_d1: acc.entregues_d1 + (r.entregues_d1 || 0),
+    }),
+    { pedidos: 0, entregues: 0, em_rota: 0, ausente_ou_ocorrencias: 0, entregues_d0: 0, entregues_d1: 0 }
+  );
+}
 
 type Props = NativeStackScreenProps<StaffStackParamList, "AcompanharOperacao">;
 
@@ -90,7 +118,7 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
   const tones = useSemanticTones();
   const today = useMemo(() => formatYmd(new Date()), []);
 
-  const [dataRef, setDataRef] = useState(today);
+  const [periodo, setPeriodo] = useState<PeriodoConsulta>(() => buildPeriodo("hoje"));
   const [agrupar, setAgrupar] = useState<AgruparModo>("motoboy");
   const [quickFilter, setQuickFilter] = useState<QuickFilterKey>("todos");
   const [prazoFilter, setPrazoFilter] = useState<PrazoFilterKey>("");
@@ -101,10 +129,19 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
-  const [draftDate, setDraftDate] = useState(today);
+  const [draftPeriodo, setDraftPeriodo] = useState<PeriodoConsulta>(() => buildPeriodo("hoje"));
+  const [draftQuickFilter, setDraftQuickFilter] = useState<QuickFilterKey>("todos");
+  const [draftSortKey, setDraftSortKey] = useState<SortKey>("alerta");
+  const [draftAgrupar, setDraftAgrupar] = useState<AgruparModo>("motoboy");
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [openSections, setOpenSections] = useState<Record<FilterSectionKey, boolean>>({
+    situacao: false,
+    ordenacao: false,
+    visao: false,
+  });
   const [filtroBusca, setFiltroBusca] = useState("");
   const loadSeq = useRef(0);
+  const dataRef = periodo.dataInicio;
 
   const styles = useMemo(
     () =>
@@ -178,35 +215,6 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
         prazoValue: { fontSize: 22, fontWeight: "900", color: colors.text, marginTop: 4 },
         prazoFoot: { fontSize: 11, color: colors.textSecondary, marginTop: 4 },
         servicoPrazo: { fontSize: 12, color: colors.textSecondary, marginBottom: space.md },
-        triagemCard: {
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 10,
-          padding: space.sm + 2,
-          borderRadius: radius.md,
-          borderWidth: 1,
-          borderColor: colors.border,
-          backgroundColor: colors.backgroundCard,
-          marginBottom: 8,
-        },
-        triagemIcon: {
-          width: 34,
-          height: 34,
-          borderRadius: 10,
-          alignItems: "center",
-          justifyContent: "center",
-        },
-        triagemBody: { flex: 1, minWidth: 0 },
-        triagemTitle: { fontSize: 13, fontWeight: "800", color: colors.text },
-        triagemSub: { fontSize: 11, color: colors.textSecondary, marginTop: 2 },
-        triagemAction: { fontSize: 12, fontWeight: "700", color: colors.primary },
-        note: {
-          backgroundColor: tones.primary.bg,
-          borderRadius: radius.sm,
-          padding: space.sm,
-          marginBottom: space.md,
-        },
-        noteText: { fontSize: 11, color: tones.primary.fgMuted, lineHeight: 16 },
         progressWrap: {
           backgroundColor: colors.backgroundCard,
           borderRadius: radius.lg,
@@ -221,23 +229,6 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
         legendDot: { width: 8, height: 8, borderRadius: 999 },
         legendText: { fontSize: 12, color: colors.textSecondary },
         progressMeta: { fontSize: 13, color: colors.textSecondary, marginTop: 8 },
-        toggleRow: {
-          flexDirection: "row",
-          backgroundColor: colors.inputBackground,
-          borderRadius: radius.sm,
-          padding: 4,
-          marginBottom: space.sm,
-        },
-        toggleBtn: {
-          flex: 1,
-          minHeight: 40,
-          borderRadius: radius.sm - 2,
-          alignItems: "center",
-          justifyContent: "center",
-        },
-        toggleBtnOn: { backgroundColor: colors.backgroundCard },
-        toggleText: { fontSize: 13, fontWeight: "700", color: colors.textSecondary },
-        toggleTextOn: { color: colors.text },
         chipsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: space.sm },
         sortRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: space.md },
         banner: {
@@ -254,17 +245,27 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
         },
         bannerText: { flex: 1, fontSize: 12, fontWeight: "600", color: tones.warning.fg },
         bannerClear: { fontSize: 12, fontWeight: "800", color: tones.warning.fg },
-        sheetOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" },
-        sheet: {
+        filterSection: {
+          borderWidth: 1,
+          borderColor: colors.border,
+          borderRadius: radius.md,
           backgroundColor: colors.backgroundCard,
-          borderTopLeftRadius: radius.lg,
-          borderTopRightRadius: radius.lg,
-          padding: space.lg,
-          paddingBottom: 28,
+          marginBottom: 8,
+          overflow: "hidden",
         },
-        sheetTitle: { fontSize: 18, fontWeight: "800", color: colors.text, marginBottom: space.md },
-        sheetLabel: { fontSize: 13, color: colors.textSecondary, marginBottom: 8 },
-        dateBtn: {
+        filterSectionHeader: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingHorizontal: 12,
+          paddingVertical: 12,
+          minHeight: 48,
+        },
+        filterSectionTitleWrap: { flex: 1, minWidth: 0 },
+        filterSectionTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
+        filterSectionSummary: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
+        filterSectionBody: { paddingHorizontal: 12, paddingBottom: 12 },
+        visaoBtn: {
           minHeight: 44,
           paddingVertical: 12,
           paddingHorizontal: 14,
@@ -272,32 +273,12 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
           borderWidth: 1,
           borderColor: colors.inputBorder,
           backgroundColor: colors.inputBackground,
-          marginBottom: 10,
+          marginBottom: 8,
           justifyContent: "center",
         },
-        dateBtnActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-        dateBtnText: { fontSize: 15, fontWeight: "600", color: colors.text },
-        sheetActions: { flexDirection: "row", gap: 10, marginTop: 12 },
-        btnPrimary: {
-          flex: 1,
-          minHeight: 48,
-          paddingVertical: 14,
-          borderRadius: radius.md,
-          backgroundColor: colors.primary,
-          alignItems: "center",
-          justifyContent: "center",
-        },
-        btnPrimaryText: { color: colors.primaryContrast, fontWeight: "700" },
-        btnSecondary: {
-          minHeight: 48,
-          paddingVertical: 14,
-          paddingHorizontal: 16,
-          borderRadius: radius.md,
-          borderWidth: 1,
-          borderColor: colors.inputBorder,
-          justifyContent: "center",
-        },
-        btnSecondaryText: { fontWeight: "600", color: colors.text },
+        visaoBtnOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+        visaoBtnText: { fontSize: 14, fontWeight: "700", color: colors.text },
+        visaoBtnSub: { fontSize: 11, color: colors.textSecondary, marginTop: 2 },
         retryBtn: {
           marginTop: 12,
           alignSelf: "center",
@@ -384,61 +365,77 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
 
   const triagem = useMemo(() => computeTriagemCounts(triagemItems), [triagemItems]);
 
-  const saidas = totais.saidas ?? totais.pedidos;
-  const entreguesPct = useMemo(() => ratioPercentOrZero(totais.entregues, saidas), [totais.entregues, saidas]);
-  const emRotaPct = useMemo(() => ratioPercentOrZero(totais.em_rota, saidas), [totais.em_rota, saidas]);
+  const listFilterActive =
+    quickFilter !== "todos" || Boolean(prazoFilter) || Boolean(filtroBusca.trim());
+
+  const kpiOps = useMemo(() => {
+    if (listFilterActive) return sumOperacional(filteredItems);
+    return {
+      pedidos: totais.pedidos,
+      entregues: totais.entregues,
+      em_rota: totais.em_rota,
+      ausente_ou_ocorrencias: totais.ausente_ou_ocorrencias,
+      entregues_d0: totais.entregues_d0 ?? totais.prazo?.entregues_d0 ?? 0,
+      entregues_d1: totais.entregues_d1 ?? totais.prazo?.entregues_d1 ?? 0,
+    };
+  }, [filteredItems, listFilterActive, totais]);
+
+  const saidasBase = listFilterActive ? kpiOps.pedidos : totais.saidas ?? totais.pedidos;
+  const entreguesPct = useMemo(
+    () => ratioPercentOrZero(kpiOps.entregues, saidasBase),
+    [kpiOps.entregues, saidasBase]
+  );
+  const emRotaPct = useMemo(
+    () => ratioPercentOrZero(kpiOps.em_rota, saidasBase),
+    [kpiOps.em_rota, saidasBase]
+  );
   const ocorrenciasPct = useMemo(
-    () => ratioPercentOrZero(totais.ausente_ou_ocorrencias, saidas),
-    [totais.ausente_ou_ocorrencias, saidas]
+    () => ratioPercentOrZero(kpiOps.ausente_ou_ocorrencias, saidasBase),
+    [kpiOps.ausente_ou_ocorrencias, saidasBase]
   );
   const fluxoPct = useMemo(
     () => barPercent(totais.saidas ?? 0, totais.entradas ?? 0),
     [totais.entradas, totais.saidas]
   );
+  const progressoPct = useMemo(
+    () => ratioPercentOrZero(kpiOps.entregues, kpiOps.pedidos),
+    [kpiOps.entregues, kpiOps.pedidos]
+  );
 
   const filterActiveCount =
-    (dataRef !== today ? 1 : 0) +
+    (periodo.preset !== "hoje" ? 1 : 0) +
     (prazoFilter ? 1 : 0) +
     (quickFilter !== "todos" ? 1 : 0) +
+    (sortKey !== "alerta" ? 1 : 0) +
     (agrupar === "regiao" ? 1 : 0);
   const resumoTitle = dataRef === today ? "Resumo de hoje" : "Resumo do dia";
-  const yesterday = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return formatYmd(d);
-  }, []);
 
   const prazo = totais.prazo;
-  const prazoServico = totais.prazo_por_servico;
+  const prazoServico = listFilterActive ? null : totais.prazo_por_servico;
+
+  const toggleSection = (key: FilterSectionKey) => {
+    setOpenSections((atual) => ({ ...atual, [key]: !atual[key] }));
+  };
+
+  const onSelectDraftPreset = (key: PeriodoPreset) => {
+    if (key === "outro") {
+      setDraftPeriodo((atual) => ({ ...atual, preset: "outro" }));
+      setShowDatePicker(true);
+      return;
+    }
+    setShowDatePicker(false);
+    setDraftPeriodo(buildPeriodo(key));
+  };
 
   const onChangeDate = (event: DateTimePickerEvent, selectedDate?: Date) => {
-    if (Platform.OS === "android") setShowDatePicker(false);
     if (event.type === "dismissed") {
-      if (Platform.OS === "ios") setShowDatePicker(false);
+      setShowDatePicker(false);
       return;
     }
     if (!selectedDate) return;
-    setDraftDate(formatYmd(selectedDate));
-    if (Platform.OS === "ios") setShowDatePicker(false);
+    setDraftPeriodo(buildPeriodo("outro", formatYmd(selectedDate)));
+    setShowDatePicker(false);
   };
-
-  const applyTriagem = (filter: QuickFilterKey | "regiao") => {
-    if (filter === "regiao") {
-      persistAgrupar("regiao");
-      setSortKey("volume");
-      setQuickFilter("todos");
-      setFilterSheetVisible(false);
-      return;
-    }
-    if (agrupar !== "motoboy") persistAgrupar("motoboy");
-    setQuickFilter(filter);
-    setFilterSheetVisible(false);
-  };
-
-  const progressoPct = useMemo(
-    () => ratioPercentOrZero(totais.entregues, totais.pedidos),
-    [totais.entregues, totais.pedidos]
-  );
 
   const openMotoboy = (row: AcompanhamentoItem) => {
     if (row.motoboy_id == null) return;
@@ -487,7 +484,12 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
           <OperacaoFilterButton
             activeCount={filterActiveCount}
             onPress={() => {
-              setDraftDate(dataRef);
+              setDraftPeriodo(periodo);
+              setDraftQuickFilter(quickFilter);
+              setDraftSortKey(sortKey);
+              setDraftAgrupar(agrupar);
+              setOpenSections({ situacao: false, ordenacao: false, visao: false });
+              setShowDatePicker(false);
               setFilterSheetVisible(true);
             }}
           />
@@ -518,7 +520,7 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                 title="Entregues"
                 value={Math.round(entreguesPct)}
                 valueSuffix="%"
-                subtitle={`${formatInteger(totais.entregues)} de ${formatInteger(saidas)} expedidos`}
+                subtitle={`${formatInteger(kpiOps.entregues)} de ${formatInteger(saidasBase)} expedidos`}
                 icon="checkmark-circle-outline"
                 semantic="success"
                 variant="filledSoft"
@@ -526,7 +528,7 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
               />
               <KpiCard
                 title="Em rota"
-                value={totais.em_rota}
+                value={kpiOps.em_rota}
                 subtitle={`${formatPercent(emRotaPct)} dos expedidos`}
                 icon="navigate-outline"
                 semantic="route"
@@ -535,14 +537,14 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
               />
               <KpiCard
                 title="Ocorrências"
-                value={totais.ausente_ou_ocorrencias}
+                value={kpiOps.ausente_ou_ocorrencias}
                 subtitle={`${formatPercent(ocorrenciasPct)} dos expedidos`}
                 icon="alert-circle-outline"
                 semantic="danger"
                 variant="tonal"
                 progress={ocorrenciasPct}
               />
-              {totais.entrada_habilitada ? (
+              {!listFilterActive && totais.entrada_habilitada ? (
                 <KpiCard
                   title="Entradas"
                   value={totais.entradas ?? 0}
@@ -552,7 +554,7 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                   variant="tonal"
                 />
               ) : null}
-              {totais.entrada_habilitada ? (
+              {!listFilterActive && totais.entrada_habilitada ? (
                 <KpiCard
                   title="Aguardando saída*"
                   value={totais.aguardando_saida ?? Math.max(0, (totais.entradas ?? 0) - (totais.saidas ?? 0))}
@@ -564,7 +566,7 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
               ) : null}
             </View>
 
-            {(prazo || prazoServico) && (
+            {(listFilterActive || prazo || prazoServico) && (
               <>
                 <AppText style={styles.eyebrow}>Prazo</AppText>
                 <View style={styles.prazoRow}>
@@ -576,10 +578,19 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                   >
                     <AppText style={styles.prazoLabel}>No mesmo dia (D+0)</AppText>
                     <AppText style={styles.prazoValue}>
-                      {formatInteger(prazo?.entregues_d0 ?? totais.entregues_d0 ?? 0)}
+                      {formatInteger(
+                        listFilterActive
+                          ? kpiOps.entregues_d0
+                          : prazo?.entregues_d0 ?? totais.entregues_d0 ?? 0
+                      )}
                     </AppText>
                     <AppText style={styles.prazoFoot}>
-                      {formatPercent(prazo?.pct_d0 ?? totais.pct_d0 ?? 0)} das saídas
+                      {formatPercent(
+                        listFilterActive
+                          ? ratioPercentOrZero(kpiOps.entregues_d0, saidasBase)
+                          : prazo?.pct_d0 ?? totais.pct_d0 ?? 0
+                      )}{" "}
+                      das saídas
                     </AppText>
                   </Pressable>
                   <Pressable
@@ -590,14 +601,20 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                   >
                     <AppText style={styles.prazoLabel}>No dia seguinte (D+1)</AppText>
                     <AppText style={styles.prazoValue}>
-                      {formatInteger(prazo?.entregues_d1 ?? totais.entregues_d1 ?? 0)}
+                      {formatInteger(
+                        listFilterActive
+                          ? kpiOps.entregues_d1
+                          : prazo?.entregues_d1 ?? totais.entregues_d1 ?? 0
+                      )}
                     </AppText>
                     <AppText style={styles.prazoFoot}>
-                      {(prazo?.estado_d1 ?? totais.estado_d1) === "em_aberto"
-                        ? "Em aberto"
-                        : (prazo?.estado_d1 ?? totais.estado_d1) === "em_andamento"
-                          ? `${formatPercent(prazo?.pct_d1 ?? totais.pct_d1 ?? 0)} · em andamento`
-                          : `${formatPercent(prazo?.pct_d1 ?? totais.pct_d1 ?? 0)} das saídas`}
+                      {listFilterActive
+                        ? `${formatPercent(ratioPercentOrZero(kpiOps.entregues_d1, saidasBase))} das saídas`
+                        : (prazo?.estado_d1 ?? totais.estado_d1) === "em_aberto"
+                          ? "Em aberto"
+                          : (prazo?.estado_d1 ?? totais.estado_d1) === "em_andamento"
+                            ? `${formatPercent(prazo?.pct_d1 ?? totais.pct_d1 ?? 0)} · em andamento`
+                            : `${formatPercent(prazo?.pct_d1 ?? totais.pct_d1 ?? 0)} das saídas`}
                     </AppText>
                   </Pressable>
                 </View>
@@ -611,7 +628,7 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
               </>
             )}
 
-            {totais.entrada_habilitada ? (
+            {!listFilterActive && totais.entrada_habilitada ? (
               <View style={styles.flowCard}>
                 <View style={styles.flowTop}>
                   <AppText style={styles.flowTitle}>Fluxo da operação</AppText>
@@ -634,7 +651,7 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
               </View>
             ) : null}
 
-            {totais.entrada_habilitada ? (
+            {!listFilterActive && totais.entrada_habilitada ? (
               <MetricTrioCard
                 title="Volume do dia × saídas"
                 items={[
@@ -678,41 +695,18 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
                 </View>
               </View>
               <SegmentedProgressBar
-                total={totais.pedidos}
+                total={kpiOps.pedidos}
                 segments={[
-                  { value: totais.entregues, color: tones.success.bar },
-                  { value: totais.em_rota, color: tones.route.bar },
-                  { value: totais.ausente_ou_ocorrencias, color: tones.danger.bar },
+                  { value: kpiOps.entregues, color: tones.success.bar },
+                  { value: kpiOps.em_rota, color: tones.route.bar },
+                  { value: kpiOps.ausente_ou_ocorrencias, color: tones.danger.bar },
                 ]}
-                accessibilityLabel={`Progresso: ${formatInteger(totais.entregues)} de ${formatInteger(totais.pedidos)} entregues`}
+                accessibilityLabel={`Progresso: ${formatInteger(kpiOps.entregues)} de ${formatInteger(kpiOps.pedidos)} entregues`}
               />
               <AppText style={styles.progressMeta}>
-                {formatInteger(totais.entregues)} / {formatInteger(totais.pedidos)} entregues ·{" "}
+                {formatInteger(kpiOps.entregues)} / {formatInteger(kpiOps.pedidos)} entregues ·{" "}
                 {formatPercent(progressoPct)} concluído
               </AppText>
-            </View>
-
-            <View style={styles.toggleRow}>
-              <Pressable
-                style={[styles.toggleBtn, agrupar === "motoboy" && styles.toggleBtnOn]}
-                onPress={() => persistAgrupar("motoboy")}
-                accessibilityRole="button"
-                accessibilityState={{ selected: agrupar === "motoboy" }}
-              >
-                <AppText style={[styles.toggleText, agrupar === "motoboy" && styles.toggleTextOn]}>
-                  Por motoboy
-                </AppText>
-              </Pressable>
-              <Pressable
-                style={[styles.toggleBtn, agrupar === "regiao" && styles.toggleBtnOn]}
-                onPress={() => persistAgrupar("regiao")}
-                accessibilityRole="button"
-                accessibilityState={{ selected: agrupar === "regiao" }}
-              >
-                <AppText style={[styles.toggleText, agrupar === "regiao" && styles.toggleTextOn]}>
-                  Por região (CEP)
-                </AppText>
-              </Pressable>
             </View>
 
             {prazoFilter ? (
@@ -729,26 +723,32 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
             <AppText style={styles.sectionTitle}>
               {agrupar === "motoboy" ? "Motoboys" : "Regiões"}
             </AppText>
-            <View style={styles.chipsRow}>
-              {QUICK_FILTERS.map((f) => (
-                <FilterChip
-                  key={f.key}
-                  label={f.label}
-                  selected={quickFilter === f.key}
-                  onPress={() => setQuickFilter(f.key)}
-                />
-              ))}
-            </View>
-            <View style={styles.sortRow}>
-              {SORT_OPTIONS.map((s) => (
-                <FilterChip
-                  key={s.key}
-                  label={s.label}
-                  selected={sortKey === s.key}
-                  onPress={() => setSortKey(s.key)}
-                />
-              ))}
-            </View>
+            {quickFilter !== "todos" || sortKey !== "alerta" || agrupar === "regiao" ? (
+              <View style={styles.banner}>
+                <AppText style={styles.bannerText}>
+                  {[
+                    quickFilter !== "todos"
+                      ? QUICK_FILTERS.find((f) => f.key === quickFilter)?.label
+                      : null,
+                    sortKey !== "alerta"
+                      ? `Ordenação: ${SORT_OPTIONS.find((s) => s.key === sortKey)?.label}`
+                      : null,
+                    agrupar === "regiao" ? "Visão: região (CEP)" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </AppText>
+                <Pressable
+                  onPress={() => {
+                    setQuickFilter("todos");
+                    setSortKey("alerta");
+                    if (agrupar === "regiao") persistAgrupar("motoboy");
+                  }}
+                >
+                  <AppText style={styles.bannerClear}>Limpar</AppText>
+                </Pressable>
+              </View>
+            ) : null}
             <SearchField
               value={filtroBusca}
               onChangeText={setFiltroBusca}
@@ -792,134 +792,162 @@ export default function AcompanharOperacaoScreen({ navigation }: Props) {
         )}
       </ScrollView>
 
-      <Modal visible={filterSheetVisible} transparent animationType="slide">
-        <Pressable style={styles.sheetOverlay} onPress={() => setFilterSheetVisible(false)}>
-          <Pressable style={[styles.sheet, { maxHeight: "88%" }]} onPress={(e) => e.stopPropagation()}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <AppText style={styles.sheetTitle}>Filtros</AppText>
-            <AppText style={styles.sheetLabel}>Data</AppText>
-            {[today, yesterday].map((d) => (
-              <TouchableOpacity
-                key={d}
-                style={[styles.dateBtn, draftDate === d && styles.dateBtnActive]}
-                onPress={() => setDraftDate(d)}
+      <OperacaoPeriodoFilterSheet
+        visible={filterSheetVisible}
+        draft={draftPeriodo}
+        showDatePicker={showDatePicker}
+        presets={DIA_PRESETS}
+        pickerDate={draftPeriodo.dataInicio}
+        onClose={() => {
+          setFilterSheetVisible(false);
+          setShowDatePicker(false);
+        }}
+        onClear={() => {
+          setDraftPeriodo(buildPeriodo("hoje"));
+          setDraftQuickFilter("todos");
+          setDraftSortKey("alerta");
+          setDraftAgrupar("motoboy");
+          setShowDatePicker(false);
+        }}
+        onApply={() => {
+          setPeriodo(draftPeriodo);
+          setQuickFilter(draftQuickFilter);
+          setSortKey(draftSortKey);
+          if (draftAgrupar !== agrupar) persistAgrupar(draftAgrupar);
+          setFilterSheetVisible(false);
+          setShowDatePicker(false);
+        }}
+        onSelectPreset={onSelectDraftPreset}
+        onDateChange={onChangeDate}
+        extra={
+          <>
+            <View style={styles.filterSection}>
+              <Pressable
+                style={styles.filterSectionHeader}
+                onPress={() => toggleSection("situacao")}
                 accessibilityRole="button"
-                accessibilityState={{ selected: draftDate === d }}
+                accessibilityState={{ expanded: openSections.situacao }}
               >
-                <AppText style={styles.dateBtnText}>
-                  {d === today ? "Hoje" : "Ontem"} ({formatDateLabel(d)})
-                </AppText>
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity
-              style={[
-                styles.dateBtn,
-                draftDate !== today && draftDate !== yesterday && styles.dateBtnActive,
-              ]}
-              onPress={() => setShowDatePicker(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Escolher outra data"
-            >
-              <AppText style={styles.dateBtnText}>
-                Outra data ({formatDateLabel(draftDate)})
-              </AppText>
-            </TouchableOpacity>
-            {showDatePicker ? (
-              <DateTimePicker
-                value={parseYmd(draftDate) || new Date()}
-                mode="date"
-                display={Platform.OS === "ios" ? "spinner" : "default"}
-                onChange={onChangeDate}
-              />
-            ) : null}
-
-            <AppText style={[styles.sheetLabel, { marginTop: 8 }]}>Triagem</AppText>
-            <Pressable
-              style={[styles.triagemCard, quickFilter === "sem_entrega" && styles.dateBtnActive]}
-              onPress={() => applyTriagem("sem_entrega")}
-            >
-              <View style={styles.triagemBody}>
-                <AppText style={styles.triagemTitle}>
-                  Sem entrega{triagem.sem_entrega ? ` (${triagem.sem_entrega})` : ""}
-                </AppText>
-                <AppText style={styles.triagemSub}>Saiu e ainda não entregou</AppText>
-              </View>
-            </Pressable>
-            <Pressable
-              style={[styles.triagemCard, quickFilter === "sem_rota" && styles.dateBtnActive]}
-              onPress={() => applyTriagem("sem_rota")}
-            >
-              <View style={styles.triagemBody}>
-                <AppText style={styles.triagemTitle}>
-                  Sem rota no Rotevo{triagem.sem_rota ? ` (${triagem.sem_rota})` : ""}
-                </AppText>
-                <AppText style={styles.triagemSub}>Não preparou rota</AppText>
-              </View>
-            </Pressable>
-            <Pressable
-              style={[styles.triagemCard, quickFilter === "com_ocorrencia" && styles.dateBtnActive]}
-              onPress={() => applyTriagem("com_ocorrencia")}
-            >
-              <View style={styles.triagemBody}>
-                <AppText style={styles.triagemTitle}>
-                  Encerrado c/ ocorrência
-                  {triagem.com_ocorrencia ? ` (${triagem.com_ocorrencia})` : ""}
-                </AppText>
-                <AppText style={styles.triagemSub}>Dia fechado com ocorrência</AppText>
-              </View>
-            </Pressable>
-            <Pressable
-              style={[styles.triagemCard, quickFilter === "carga_alta" && styles.dateBtnActive]}
-              onPress={() => applyTriagem("carga_alta")}
-            >
-              <View style={styles.triagemBody}>
-                <AppText style={styles.triagemTitle}>
-                  Carga elevada{triagem.carga_alta ? ` (${triagem.carga_alta})` : ""}
-                </AppText>
-                <AppText style={styles.triagemSub}>Mais de 50 pacotes em rota</AppText>
-              </View>
-            </Pressable>
-            <Pressable
-              style={[styles.triagemCard, agrupar === "regiao" && styles.dateBtnActive]}
-              onPress={() => applyTriagem("regiao")}
-            >
-              <View style={styles.triagemBody}>
-                <AppText style={styles.triagemTitle}>Concentração regional</AppText>
-                <AppText style={styles.triagemSub}>Agrupar por prefixo de CEP</AppText>
-              </View>
-            </Pressable>
-
-            <View style={styles.sheetActions}>
-              <TouchableOpacity
-                style={styles.btnSecondary}
-                onPress={() => {
-                  setDraftDate(today);
-                  setPrazoFilter("");
-                  setQuickFilter("todos");
-                  persistAgrupar("motoboy");
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Limpar filtros"
-              >
-                <AppText style={styles.btnSecondaryText}>Limpar</AppText>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.btnPrimary}
-                onPress={() => {
-                  setDataRef(draftDate);
-                  setFilterSheetVisible(false);
-                  setShowDatePicker(false);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Aplicar filtros"
-              >
-                <AppText style={styles.btnPrimaryText}>Aplicar</AppText>
-              </TouchableOpacity>
+                <Ionicons
+                  name={openSections.situacao ? "chevron-down" : "chevron-forward"}
+                  size={18}
+                  color={colors.textSecondary}
+                />
+                <View style={styles.filterSectionTitleWrap}>
+                  <AppText style={styles.filterSectionTitle}>Situação</AppText>
+                  <AppText style={styles.filterSectionSummary}>
+                    {QUICK_FILTERS.find((f) => f.key === draftQuickFilter)?.label || "Todos"}
+                  </AppText>
+                </View>
+              </Pressable>
+              {openSections.situacao ? (
+                <View style={styles.filterSectionBody}>
+                  <View style={styles.chipsRow}>
+                    {QUICK_FILTERS.map((f) => {
+                      const count =
+                        f.key === "sem_entrega"
+                          ? triagem.sem_entrega
+                          : f.key === "sem_rota"
+                            ? triagem.sem_rota
+                            : f.key === "com_ocorrencia"
+                              ? triagem.com_ocorrencia
+                              : f.key === "carga_alta"
+                                ? triagem.carga_alta
+                                : null;
+                      return (
+                        <FilterChip
+                          key={f.key}
+                          label={count != null && count > 0 ? `${f.label} (${count})` : f.label}
+                          selected={draftQuickFilter === f.key}
+                          onPress={() => setDraftQuickFilter(f.key)}
+                        />
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
             </View>
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+
+            <View style={styles.filterSection}>
+              <Pressable
+                style={styles.filterSectionHeader}
+                onPress={() => toggleSection("ordenacao")}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: openSections.ordenacao }}
+              >
+                <Ionicons
+                  name={openSections.ordenacao ? "chevron-down" : "chevron-forward"}
+                  size={18}
+                  color={colors.textSecondary}
+                />
+                <View style={styles.filterSectionTitleWrap}>
+                  <AppText style={styles.filterSectionTitle}>Ordenação</AppText>
+                  <AppText style={styles.filterSectionSummary}>
+                    {SORT_OPTIONS.find((s) => s.key === draftSortKey)?.label || "Mais críticos"}
+                  </AppText>
+                </View>
+              </Pressable>
+              {openSections.ordenacao ? (
+                <View style={styles.filterSectionBody}>
+                  <View style={styles.sortRow}>
+                    {SORT_OPTIONS.map((s) => (
+                      <FilterChip
+                        key={s.key}
+                        label={s.label}
+                        selected={draftSortKey === s.key}
+                        onPress={() => setDraftSortKey(s.key)}
+                      />
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.filterSection}>
+              <Pressable
+                style={styles.filterSectionHeader}
+                onPress={() => toggleSection("visao")}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: openSections.visao }}
+              >
+                <Ionicons
+                  name={openSections.visao ? "chevron-down" : "chevron-forward"}
+                  size={18}
+                  color={colors.textSecondary}
+                />
+                <View style={styles.filterSectionTitleWrap}>
+                  <AppText style={styles.filterSectionTitle}>Visão</AppText>
+                  <AppText style={styles.filterSectionSummary}>
+                    {draftAgrupar === "regiao" ? "Por região (CEP)" : "Por motoboy"}
+                  </AppText>
+                </View>
+              </Pressable>
+              {openSections.visao ? (
+                <View style={styles.filterSectionBody}>
+                  <Pressable
+                    style={[styles.visaoBtn, draftAgrupar === "motoboy" && styles.visaoBtnOn]}
+                    onPress={() => setDraftAgrupar("motoboy")}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: draftAgrupar === "motoboy" }}
+                  >
+                    <AppText style={styles.visaoBtnText}>Por motoboy</AppText>
+                    <AppText style={styles.visaoBtnSub}>Lista individual com progresso</AppText>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.visaoBtn, draftAgrupar === "regiao" && styles.visaoBtnOn]}
+                    onPress={() => setDraftAgrupar("regiao")}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: draftAgrupar === "regiao" }}
+                  >
+                    <AppText style={styles.visaoBtnText}>Por região (CEP)</AppText>
+                    <AppText style={styles.visaoBtnSub}>Concentração regional por prefixo</AppText>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+          </>
+        }
+      />
     </View>
   );
 }
