@@ -173,20 +173,27 @@ export default function PendingSyncBanner() {
         </TouchableOpacity>
         <TouchableOpacity
           onPress={navigateToFilaSincronizacao}
-          style={[styles.btnSecondary, { borderColor: colors.border }]}
+          style={[
+            styles.btn,
+            {
+              backgroundColor: colors.backgroundCard,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: colors.separator,
+            },
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Ver detalhes da fila de sincronização"
         >
-          <Text style={[styles.btnSecondaryText, { color: colors.text }]}>Ver detalhes</Text>
+          <Text style={[styles.btnText, { color: colors.text }]}>Ver detalhes</Text>
         </TouchableOpacity>
         {hasFailed && !isSyncing ? (
           <TouchableOpacity
             onPress={confirmDiscardFailed}
-            style={[styles.btnSecondary, { borderColor: colors.danger }]}
+            style={[styles.btn, { backgroundColor: colors.danger }]}
             accessibilityRole="button"
             accessibilityLabel="Descartar envio com erro"
           >
-            <Text style={[styles.btnSecondaryText, { color: colors.danger }]}>Descartar</Text>
+            <Text style={[styles.btnText, { color: colors.primaryContrast }]}>Descartar</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -208,13 +215,6 @@ const styles = StyleSheet.create({
   text: { fontSize: 13, fontWeight: "700" },
   errorHint: { fontSize: 11 },
   actionsCol: { gap: 6, alignItems: "stretch" },
-  btn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  btn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, minWidth: 108 },
   btnText: { fontSize: 12, fontWeight: "700", textAlign: "center" },
-  btnSecondary: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  btnSecondaryText: { fontSize: 12, fontWeight: "700", textAlign: "center" },
 });
