@@ -36,7 +36,7 @@ import {
 import { useColetaTransferPendingStore } from "../../store/coletaTransferPendingStore";
 import { useAuthStore } from "../../store/authStore";
 import { permiteLeituraColeta, permiteManualColeta } from "../../utils/role";
-import { rollbackColetaLeituraTotais } from "./coletaTotaisHelpers";
+import { rollbackColetaLeituraTotais, unbumpTotais } from "./coletaTotaisHelpers";
 import {
   buildRouteReconcileDeps,
   reconcileActiveRouteState,
@@ -1067,11 +1067,19 @@ export async function retryFailedOutboxAction(actionId: string): Promise<void> {
   const manifest = await loadManifest();
   const action = manifest.actions.find((a) => a.actionId === actionId);
   if (!action) return;
+  if (action.state !== "pending" && action.state !== "failed" && action.state !== "syncing") {
+    return;
+  }
   await persistAction({ ...action, state: "pending", attempts: 0, lastError: undefined });
   useOutboxStore.getState().setLastSyncError(null);
   console.info(`[audit_entrega] sync_retry_manual actionId=${actionId}`);
   await useOutboxStore.getState().refresh();
   await processOutboxQueue();
+}
+
+/** Alias explícito para retry de item na fila (pending/failed/syncing). */
+export async function retryOutboxAction(actionId: string): Promise<void> {
+  await retryFailedOutboxAction(actionId);
 }
 
 /** Retry manual de todos os failed (banner). */
@@ -1097,6 +1105,81 @@ async function discardFailedActionLocally(action: OutboxDeliveryAction): Promise
   auditSync("sync_discard_manual", action);
 }
 
+/** Reverte efeitos locais ao descartar ação de coleta ainda não sincronizada. */
+async function rollbackLocalStateOnDiscard(action: OutboxDeliveryAction): Promise<void> {
+  const baseId = action.baseId ?? 0;
+  if (!baseId || !isColetaOutboxKind(action.kind)) return;
+
+  const prev =
+    useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
+    emptyBaseLocalState();
+
+  if (action.kind === "coleta_leitura") {
+    const servico = String(action.item?.servico || "Avulso");
+    await rollbackColetaLeituraTotais({ baseId, servico });
+    const codigo = String(action.item?.codigo || "").trim();
+    useColetaTransferPendingStore.getState().notifyLeituraDescartada(baseId, codigo);
+    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+    return;
+  }
+
+  if (action.kind === "coleta_avulso") {
+    const quantidade = Math.max(1, Math.floor(Number(action.avulsoQuantidade) || 1));
+    let totais = prev.totaisLocais;
+    for (let i = 0; i < quantidade; i++) {
+      totais = unbumpTotais(totais, "Avulso");
+    }
+    await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+      totaisLocais: totais,
+      idExecucao: prev.idExecucao,
+    });
+    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+    return;
+  }
+
+  if (action.kind === "coleta_quantidades") {
+    const q = action.quantidades;
+    if (!q) return;
+    if (action.totaisAntes) {
+      const restored = { ...action.totaisAntes };
+      restored.total = restored.shopee + restored.mercado_livre + restored.avulso;
+      await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+        totaisLocais: restored,
+        idExecucao: prev.idExecucao,
+      });
+      useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+      return;
+    }
+    // Fallback legado (ações enfileiradas antes de totaisAntes).
+    if (q.acrescentar) {
+      const shopee = Math.max(0, Math.floor(Number(q.shopee) || 0));
+      const mercado_livre = Math.max(0, Math.floor(Number(q.mercado_livre) || 0));
+      const avulso = Math.max(0, Math.floor(Number(q.avulso) || 0));
+      const totais = {
+        shopee: Math.max(0, prev.totaisLocais.shopee - shopee),
+        mercado_livre: Math.max(0, prev.totaisLocais.mercado_livre - mercado_livre),
+        avulso: Math.max(0, prev.totaisLocais.avulso - avulso),
+        total: 0,
+      };
+      totais.total = totais.shopee + totais.mercado_livre + totais.avulso;
+      await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+        totaisLocais: totais,
+        idExecucao: prev.idExecucao,
+      });
+      useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+    }
+    return;
+  }
+
+  if (action.kind === "coleta_finalizar") {
+    await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+      finalizadaLocal: false,
+      modoFinalizar: undefined,
+      idExecucao: prev.idExecucao,
+    });
+  }
+}
+
 /**
  * Descarta envios com erro permanente (banner).
  * Não altera o servidor: use quando a baixa já valeu ou o status no servidor impede o reenvio.
@@ -1105,6 +1188,40 @@ export async function discardFailedOutboxAction(actionId: string): Promise<void>
   const manifest = await loadManifest();
   const action = manifest.actions.find((a) => a.actionId === actionId);
   if (!action || action.state !== "failed") return;
+  await rollbackLocalStateOnDiscard(action);
+  await discardFailedActionLocally(action);
+  const stillFailed = (await loadManifest()).actions.some((item) => item.state === "failed");
+  if (!stillFailed) {
+    useOutboxStore.getState().setLastSyncError(null);
+  }
+  await useOutboxStore.getState().refresh();
+  await reconcileActiveRouteState(buildRouteReconcileDeps(useDeliveryStore.getState)).catch(
+    () => undefined
+  );
+}
+
+/**
+ * Descarta ação pending/failed da fila (tela Fila de sincronização).
+ * Não altera o servidor. Ajusta totais/finalização locais de coleta quando aplicável.
+ * Entregas só em failed (evita sumir baixa local ainda não reconciliada).
+ * Syncing não pode ser descartado (corrida com o worker).
+ */
+export async function discardOutboxAction(actionId: string): Promise<void> {
+  const manifest = await loadManifest();
+  const action = manifest.actions.find((a) => a.actionId === actionId);
+  if (!action) return;
+  if (action.state === "syncing") {
+    throw new Error("Aguarde o envio terminar antes de descartar este item.");
+  }
+  if (action.state !== "pending" && action.state !== "failed") {
+    return;
+  }
+  if (!isColetaOutboxKind(action.kind) && action.state !== "failed") {
+    throw new Error(
+      "Para entregas, só é possível descartar itens com erro. Aguarde a sincronização ou toque em Tentar de novo."
+    );
+  }
+  await rollbackLocalStateOnDiscard(action);
   await discardFailedActionLocally(action);
   const stillFailed = (await loadManifest()).actions.some((item) => item.state === "failed");
   if (!stillFailed) {
@@ -1121,6 +1238,7 @@ export async function discardAllFailedOutboxActions(): Promise<void> {
   const manifest = await loadManifest();
   const failed = manifest.actions.filter((a) => a.state === "failed");
   for (const action of failed) {
+    await rollbackLocalStateOnDiscard(action);
     await discardFailedActionLocally(action);
   }
   useOutboxStore.getState().setLastSyncError(null);

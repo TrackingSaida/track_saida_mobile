@@ -64,6 +64,7 @@ export type MotoboyRootStackParamList = {
   ResumoDetalhe: undefined;
   MeusDados: undefined;
   Configuracoes: undefined;
+  FilaSincronizacao: undefined;
   Privacidade: undefined;
   SobreRotevo: undefined;
   CentralAjuda: undefined;

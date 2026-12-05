@@ -35,6 +35,8 @@ import {
   resolveSearchCityDefaults,
 } from "../features/entregas/utils/resolveSearchCityDefaults";
 import { getNotifPrefs, patchNotifPrefs, type NotifPrefs } from "../services/push/pushApi";
+import * as Updates from "expo-updates";
+import { forceOtaUpdate, otaSupportMeta } from "../services/appUpdate/forceOtaUpdate";
 
 type Props = NativeStackScreenProps<MaisStackParamList, "Configuracoes">;
 
@@ -267,6 +269,20 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
         },
         cityBtnText: { fontSize: 14, fontWeight: "700", color: colors.primaryContrast },
         cityBtnTextSecondary: { fontSize: 14, fontWeight: "700", color: colors.text },
+        otaActions: {
+          paddingHorizontal: 16,
+          paddingBottom: 14,
+          paddingTop: 4,
+          gap: 8,
+        },
+        otaBtn: {
+          borderRadius: 10,
+          paddingVertical: 12,
+          alignItems: "center",
+          backgroundColor: colors.primary,
+        },
+        otaBtnText: { fontSize: 14, fontWeight: "700", color: colors.primaryContrast },
+        otaMeta: { fontSize: 12, color: colors.textSecondary, lineHeight: 16 },
         savingOverlay: {
           position: "absolute",
           top: 0,
@@ -296,6 +312,42 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
   const handleSelectTheme = async (mode: ThemeMode) => {
     if (mode === theme) return;
     await runWithSave(() => setTheme(mode));
+  };
+
+  const handleBuscarAtualizacao = async () => {
+    setSaving(true);
+    try {
+      const result = await forceOtaUpdate();
+      if (result.status === "up_to_date") {
+        Alert.alert("Atualização", "Você já está na versão mais recente.");
+        return;
+      }
+      Alert.alert(
+        "Atualização baixada",
+        "Atualização baixada com sucesso. O app será reiniciado.",
+        [
+          {
+            text: "OK",
+            onPress: () => {
+              void Updates.reloadAsync().catch(() => {
+                Alert.alert(
+                  "Reinício pendente",
+                  "Feche e abra o app para aplicar a atualização."
+                );
+              });
+            },
+          },
+        ]
+      );
+    } catch (e) {
+      const msg =
+        e instanceof Error && e.message.trim()
+          ? e.message
+          : "Não foi possível atualizar. Tente novamente.";
+      Alert.alert("Não foi possível atualizar", msg);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleBiometricToggle = async (value: boolean) => {
@@ -532,9 +584,39 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
             <Text style={styles.aboutLabel}>Versão do aplicativo</Text>
             <Text style={styles.aboutValue}>Versão {APP_VERSION}</Text>
           </View>
-          <View style={[styles.aboutRow, styles.aboutRowLast]}>
+          <View style={styles.aboutRow}>
             <Text style={styles.aboutLabel}>Ambiente</Text>
             <Text style={styles.aboutValue}>{__DEV__ ? "Desenvolvimento" : "Produção"}</Text>
+          </View>
+          {(() => {
+            const meta = otaSupportMeta();
+            if (!meta.channel && !meta.updateId) return null;
+            return (
+              <View style={styles.aboutRow}>
+                <Text style={styles.aboutLabel}>Atualização OTA</Text>
+                <Text style={styles.aboutValue}>
+                  {[meta.channel ? `Canal ${meta.channel}` : null, meta.updateId ? `ID ${meta.updateId.slice(0, 8)}…` : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </View>
+            );
+          })()}
+          <View style={[styles.aboutRowLast, styles.otaActions]}>
+            <TouchableOpacity
+              style={[styles.otaBtn, __DEV__ || !Updates.isEnabled ? { opacity: 0.55 } : null]}
+              onPress={() => void handleBuscarAtualizacao()}
+              disabled={saving || __DEV__ || !Updates.isEnabled}
+              accessibilityRole="button"
+              accessibilityLabel="Buscar atualização do aplicativo"
+            >
+              <Text style={styles.otaBtnText}>Buscar atualização</Text>
+            </TouchableOpacity>
+            <Text style={styles.otaMeta}>
+              {__DEV__ || !Updates.isEnabled
+                ? "Atualização OTA indisponível neste ambiente (use o app instalado em homol/produção)."
+                : "Verifica e baixa a versão mais recente do app neste canal. Em caso de sucesso o app reinicia."}
+            </Text>
           </View>
         </SettingsSection>
       </ScrollView>

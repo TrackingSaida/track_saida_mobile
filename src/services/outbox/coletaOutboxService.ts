@@ -182,6 +182,9 @@ export async function enqueueColetaQuantidades(params: {
 
   const clientActionId = params.clientActionId || createClientActionId();
   const actionId = createActionId();
+  const snap = useColetaDaySnapshotStore.getState().snapshot;
+  const prev = snap?.estadoPorBaseId[params.baseId] || emptyBaseLocalState();
+  const totaisAntes = { ...prev.totaisLocais };
   const action: OutboxDeliveryAction = {
     actionId,
     clientActionId,
@@ -203,11 +206,10 @@ export async function enqueueColetaQuantidades(params: {
       ...(acrescentar ? { acrescentar: true } : {}),
       ...(q.g_categorias?.length ? { g_categorias: q.g_categorias } : {}),
     },
+    totaisAntes,
   };
   await persistAction(action);
 
-  const snap = useColetaDaySnapshotStore.getState().snapshot;
-  const prev = snap?.estadoPorBaseId[params.baseId] || emptyBaseLocalState();
   let totais = { ...prev.totaisLocais };
   if (semVolume) {
     totais = { total: 0, shopee: 0, mercado_livre: 0, avulso: 0 };

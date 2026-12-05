@@ -22,6 +22,7 @@ import type {
 import MaisScreen, { type MaisStackParamList } from "../screens/MaisScreen";
 import MeusDadosScreen from "../screens/MeusDadosScreen";
 import ConfiguracoesScreen from "../screens/ConfiguracoesScreen";
+import FilaSincronizacaoScreen from "../screens/FilaSincronizacaoScreen";
 import PrivacidadeScreen from "../screens/PrivacidadeScreen";
 import SobreRotevoScreen from "../screens/SobreRotevoScreen";
 import CentralAjudaScreen from "../features/ajuda/CentralAjudaScreen";
@@ -52,6 +53,7 @@ function MaisStackScreen({ onLogout }: { onLogout: () => Promise<void> }) {
       </MaisStack.Screen>
       <MaisStack.Screen name="MeusDados" component={MeusDadosScreen} />
       <MaisStack.Screen name="Configuracoes" component={ConfiguracoesScreen} />
+      <MaisStack.Screen name="FilaSincronizacao" component={FilaSincronizacaoScreen} />
       <MaisStack.Screen name="Privacidade" component={PrivacidadeScreen} />
       <MaisStack.Screen name="SobreRotevo" component={SobreRotevoScreen} />
       <MaisStack.Screen name="CentralAjuda" component={CentralAjudaScreen} />

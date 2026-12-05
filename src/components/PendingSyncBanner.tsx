@@ -16,6 +16,7 @@ import {
   retryAllFailedOutboxActions,
 } from "../services/outbox/syncEngine";
 import { isColetaOutboxKind, isColetaVolumeOutboxKind } from "../services/outbox/types";
+import { navigateToFilaSincronizacao } from "../navigation/navigateToFilaSincronizacao";
 
 export default function PendingSyncBanner() {
   const insets = useSafeAreaInsets();
@@ -169,6 +170,14 @@ export default function PendingSyncBanner() {
           <Text style={[styles.btnText, { color: colors.primaryContrast }]}>
             {isSyncing ? "Enviando…" : hasFailed ? "Tentar de novo" : "Sincronizar"}
           </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={navigateToFilaSincronizacao}
+          style={[styles.btnSecondary, { borderColor: colors.border }]}
+          accessibilityRole="button"
+          accessibilityLabel="Ver detalhes da fila de sincronização"
+        >
+          <Text style={[styles.btnSecondaryText, { color: colors.text }]}>Ver detalhes</Text>
         </TouchableOpacity>
         {hasFailed && !isSyncing ? (
           <TouchableOpacity
