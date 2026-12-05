@@ -71,6 +71,13 @@ export type OutboxDeliveryAction = {
   avulsoCampos?: Record<string, string>;
   /** Informar quantidades (coleta manual) offline */
   quantidades?: ColetaQuantidadesPayload;
+  /** Snapshot dos totais locais antes de aplicar coleta_quantidades (para discard). */
+  totaisAntes?: {
+    total: number;
+    shopee: number;
+    mercado_livre: number;
+    avulso: number;
+  };
 };
 
 export type OutboxManifest = {

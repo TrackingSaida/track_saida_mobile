@@ -35,6 +35,9 @@ type State = {
   totaisEpoch: number;
   lastTotaisBaseId: number | null;
   lastFeedback: ColetaConflictFeedback | null;
+  /** Código removido da outbox por descarte manual — limpa sessão de bip. */
+  lastLeituraDescartada: { baseId: number; codigo: string } | null;
+  leituraDescartadaEpoch: number;
   hydrate: () => Promise<void>;
   upsert: (item: ColetaTransferPending) => Promise<void>;
   remove: (actionId: string) => Promise<void>;
@@ -43,6 +46,8 @@ type State = {
   bumpTotaisEpoch: (baseId: number) => void;
   setFeedback: (feedback: ColetaConflictFeedback | null) => void;
   consumeFeedback: () => ColetaConflictFeedback | null;
+  notifyLeituraDescartada: (baseId: number, codigo: string) => void;
+  consumeLeituraDescartada: () => { baseId: number; codigo: string } | null;
 };
 
 function filePath(): string {
@@ -81,6 +86,8 @@ export const useColetaTransferPendingStore = create<State>((set, get) => ({
   totaisEpoch: 0,
   lastTotaisBaseId: null,
   lastFeedback: null,
+  lastLeituraDescartada: null,
+  leituraDescartadaEpoch: 0,
 
   hydrate: async () => {
     if (get().hydrated) return;
@@ -133,6 +140,21 @@ export const useColetaTransferPendingStore = create<State>((set, get) => ({
   consumeFeedback: () => {
     const current = get().lastFeedback;
     if (current) set({ lastFeedback: null });
+    return current;
+  },
+
+  notifyLeituraDescartada: (baseId, codigo) => {
+    const code = codigo.trim().toUpperCase();
+    if (!baseId || !code) return;
+    set((s) => ({
+      lastLeituraDescartada: { baseId, codigo: code },
+      leituraDescartadaEpoch: s.leituraDescartadaEpoch + 1,
+    }));
+  },
+
+  consumeLeituraDescartada: () => {
+    const current = get().lastLeituraDescartada;
+    if (current) set({ lastLeituraDescartada: null });
     return current;
   },
 }));

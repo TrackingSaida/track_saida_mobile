@@ -32,6 +32,7 @@ import LeiturasSessaoScreen from "../features/operacao/screens/LeiturasSessaoScr
 import ConsultarColetasScreen from "../features/operacao/screens/ConsultarColetasScreen";
 import MeusDadosScreen from "../screens/MeusDadosScreen";
 import ConfiguracoesScreen from "../screens/ConfiguracoesScreen";
+import FilaSincronizacaoScreen from "../screens/FilaSincronizacaoScreen";
 import PrivacidadeScreen from "../screens/PrivacidadeScreen";
 import SobreRotevoScreen from "../screens/SobreRotevoScreen";
 import CentralAjudaScreen from "../features/ajuda/CentralAjudaScreen";
@@ -213,6 +214,7 @@ export default function MotoboyRootNavigator({ onLogout }: { onLogout: () => Pro
       <RootStack.Screen name="ResumoDetalhe" component={HomeResumoDetalheScreen} />
       <RootStack.Screen name="MeusDados" component={MeusDadosScreen} />
       <RootStack.Screen name="Configuracoes" component={ConfiguracoesScreen} />
+      <RootStack.Screen name="FilaSincronizacao" component={FilaSincronizacaoScreen} />
       <RootStack.Screen name="Privacidade" component={PrivacidadeScreen} />
       <RootStack.Screen name="SobreRotevo" component={SobreRotevoScreen} />
       <RootStack.Screen name="CentralAjuda" component={CentralAjudaScreen} />

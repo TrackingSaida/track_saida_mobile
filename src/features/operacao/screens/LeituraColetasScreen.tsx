@@ -1278,6 +1278,7 @@ export default function LeituraColetasScreen() {
   const transferPendingItems = useColetaTransferPendingStore((s) => s.items);
   const transferTotaisEpoch = useColetaTransferPendingStore((s) => s.totaisEpoch);
   const transferLastTotaisBaseId = useColetaTransferPendingStore((s) => s.lastTotaisBaseId);
+  const leituraDescartadaEpoch = useColetaTransferPendingStore((s) => s.leituraDescartadaEpoch);
 
   React.useEffect(() => {
     void useColetaTransferPendingStore.getState().hydrate();
@@ -1304,6 +1305,19 @@ export default function LeituraColetasScreen() {
     transferLastTotaisBaseId,
     transferTotaisEpoch,
   ]);
+
+  React.useEffect(() => {
+    const discarded = useColetaTransferPendingStore.getState().consumeLeituraDescartada();
+    if (!discarded) return;
+    const baseId = baseSelecionada?.id_base;
+    if (!baseId || discarded.baseId !== baseId) return;
+    setCodigosSessao((prev) => {
+      if (!prev.has(discarded.codigo)) return prev;
+      const next = new Set(prev);
+      next.delete(discarded.codigo);
+      return next;
+    });
+  }, [baseSelecionada?.id_base, leituraDescartadaEpoch]);
 
   const resolverPendenciaTransferencia = useCallback(
     async (pendencia: ColetaTransferPending, decidir: "transferir" | "nao") => {
@@ -2309,8 +2323,8 @@ export default function LeituraColetasScreen() {
           },
         };
       });
-      // Volta à seleção de base; volume/finalizar seguem na outbox em background.
-      limparSelecaoLocal();
+      // Mantém base + resumo; troca de base continua manual. Volume/finalizar seguem na outbox.
+      fecharModosLeitura();
     } catch (error) {
       Alert.alert("Não foi possível finalizar", formatApiError(error, "Tente novamente."));
     } finally {
@@ -2324,7 +2338,7 @@ export default function LeituraColetasScreen() {
     dataOperacao,
     entidadeArticle,
     entidadeLabelLower,
-    limparSelecaoLocal,
+    fecharModosLeitura,
     pushFeedback,
     situacaoSelecionada,
     totaisColeta.total,

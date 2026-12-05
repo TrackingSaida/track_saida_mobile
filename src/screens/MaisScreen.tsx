@@ -30,11 +30,14 @@ import {
   isMotoboyRole,
   staffRoleLabel,
 } from "../utils/role";
+import { useOutboxStore } from "../store/outboxStore";
+import { useColetaTransferPendingStore } from "../store/coletaTransferPendingStore";
 
 export type MaisStackParamList = {
   MaisInicio: undefined;
   MeusDados: undefined;
   Configuracoes: undefined;
+  FilaSincronizacao: undefined;
   Privacidade: undefined;
   SobreRotevo: undefined;
   CentralAjuda: undefined;
@@ -64,6 +67,18 @@ export default function MaisScreen({ navigation, onLogout }: Props) {
   const profile = useProfileTheme();
   const currentUser = useAuthStore((s) => s.currentUser);
   const token = useAuthStore((s) => s.token);
+  const pendingSyncCount = useOutboxStore((s) => s.pendingCount);
+  const transferPendingCount = useColetaTransferPendingStore((s) => s.items.length);
+  const hydrateTransfer = useColetaTransferPendingStore((s) => s.hydrate);
+  const refreshOutbox = useOutboxStore((s) => s.refresh);
+  const filaBadgeCount = pendingSyncCount + transferPendingCount;
+
+  useFocusEffect(
+    useCallback(() => {
+      void hydrateTransfer();
+      void refreshOutbox();
+    }, [hydrateTransfer, refreshOutbox])
+  );
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -261,6 +276,15 @@ export default function MaisScreen({ navigation, onLogout }: Props) {
             onPress={() => navigation.navigate("Configuracoes")}
             iconColor={profile.accent}
             iconSoftBg={profile.accentSoft}
+          />
+          <PressableMenuRow
+            icon="cloud-upload-outline"
+            title="Fila de sincronização"
+            subtitle="Envios pendentes e com erro"
+            onPress={() => navigation.navigate("FilaSincronizacao")}
+            iconColor={profile.accent}
+            iconSoftBg={profile.accentSoft}
+            badgeCount={filaBadgeCount}
           />
           <PressableMenuRow
             icon="play-circle-outline"
