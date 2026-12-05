@@ -15,6 +15,27 @@ export type AcompanharMotoboyDiaParams = {
   emRota?: number;
   ocorrencias?: number;
   sla?: number | null;
+  rotaStatus?: string | null;
+  cepPredominante?: string | null;
+  ultimaEntrega?: string | null;
+  entreguesD0?: number;
+  entreguesD1?: number;
+  pctD0?: number | null;
+  pctD1?: number | null;
+  estadoD1?: string | null;
+  sumShopee?: number;
+  sumMercado?: number;
+  sumAvulso?: number;
+};
+
+export type AcompanharRegiaoDiaParams = {
+  regiao: string;
+  data: string;
+  pedidos: number;
+  entregues: number;
+  emRota: number;
+  ocorrencias: number;
+  responsaveis: Array<{ motoboy_id: number; motoboy_nome: string; pedidos: number }>;
 };
 
 export type InicioStackParamList = {
@@ -81,6 +102,7 @@ export type GestaoStackParamList = {
   IndicadoresOperacao: undefined;
   AcompanharOperacao: undefined;
   AcompanharMotoboyDia: AcompanharMotoboyDiaParams;
+  AcompanharRegiaoDia: AcompanharRegiaoDiaParams;
 };
 
 /** União das rotas staff (telas internas que ainda tipam neste contrato). */

@@ -25,7 +25,7 @@ export default function StatusBadge({ label, semantic }: Props) {
           backgroundColor: tone.bg,
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: tone.border,
-          maxWidth: 140,
+          maxWidth: 180,
         },
         text: {
           fontSize: 11,

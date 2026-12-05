@@ -6,8 +6,14 @@ import { useSemanticTones, type SemanticKey } from "../../../theme/semantic";
 import AppText from "../../../components/ui/AppText";
 import { formatPersonName, personInitials } from "../../../utils/personName";
 import { formatInteger } from "../utils/dashboardFormat";
-import type { AcompanhamentoMotoboyItem } from "../acompanhamentoApi";
-import { deriveStatus, fmtUltimaEntrega, type MotoboyStatusKey } from "../utils/acompanhamentoOperational";
+import type { AcompanhamentoItem } from "../acompanhamentoApi";
+import {
+  deriveStatus,
+  fmtUltimaEntrega,
+  rotaStatusKey,
+  rotaStatusLabel,
+  type MotoboyStatusKey,
+} from "../utils/acompanhamentoOperational";
 import SegmentedProgressBar from "./SegmentedProgressBar";
 import StatusBadge from "./StatusBadge";
 import ServiceChip from "./ServiceChip";
@@ -15,12 +21,14 @@ import ServiceChip from "./ServiceChip";
 const STATUS_SEMANTIC: Record<MotoboyStatusKey, SemanticKey> = {
   sem_entrega: "route",
   finalizado: "success",
-  critico: "danger",
+  com_ocorrencia: "danger",
+  quase_concluido: "warning",
   em_andamento: "primary",
+  critico: "danger",
 };
 
 type Props = {
-  row: AcompanhamentoMotoboyItem;
+  row: AcompanhamentoItem;
   onPress: () => void;
 };
 
@@ -37,6 +45,10 @@ export default function MotoboyProgressCard({ row, onPress }: Props) {
   const hasServicos = shopee + ml + avulso > 0;
   const entreguesLabel = `${formatInteger(row.entregues)} / ${formatInteger(row.pedidos)} entregues`;
   const subLabel = `${formatInteger(row.em_rota)} em rota · ${formatInteger(row.ausente_ou_ocorrencias)} ocorrências`;
+  const cep = row.cep_predominante || row.regiao;
+  const rotaKey = rotaStatusKey(row);
+  const rotaLabel = rotaStatusLabel(rotaKey);
+  const motivo = status.motivo?.phrase;
 
   const styles = useMemo(
     () =>
@@ -96,6 +108,17 @@ export default function MotoboyProgressCard({ row, onPress }: Props) {
           color: colors.textSecondary,
           marginTop: 2,
         },
+        contexto: {
+          fontSize: 12,
+          color: colors.textSecondary,
+          marginTop: 2,
+        },
+        motivo: {
+          fontSize: 12,
+          fontWeight: "600",
+          color: tones.warning.fg,
+          marginTop: 4,
+        },
         ultima: {
           fontSize: 12,
           color: colors.textSecondary,
@@ -136,6 +159,14 @@ export default function MotoboyProgressCard({ row, onPress }: Props) {
           <AppText style={styles.sub} numberOfLines={1}>
             {subLabel}
           </AppText>
+          <AppText style={styles.contexto} numberOfLines={1}>
+            {cep ? `CEP ${cep}` : "Sem CEP"} · {rotaLabel}
+          </AppText>
+          {motivo ? (
+            <AppText style={styles.motivo} numberOfLines={2}>
+              {motivo}
+            </AppText>
+          ) : null}
           {ultima.text ? (
             <AppText style={styles.ultima} numberOfLines={1}>
               {ultima.text}

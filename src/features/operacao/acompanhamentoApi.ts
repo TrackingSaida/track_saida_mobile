@@ -1,21 +1,62 @@
 import { apiClient as client } from "../../services/apiClient";
 
-export interface AcompanhamentoMotoboyItem {
-  data: string;
+export type AgruparModo = "motoboy" | "regiao";
+
+export interface AcompanhamentoResponsavelResumo {
   motoboy_id: number;
   motoboy_nome: string;
+  pedidos: number;
+}
+
+export interface AcompanhamentoPrazo {
+  total: number;
+  entregues_d0: number;
+  entregues_d1: number;
+  em_aberto: number;
+  fora: number;
+  pct_d0: number;
+  pct_d1: number;
+  estado_d1: string;
+}
+
+export interface AcompanhamentoPrazoPorServico {
+  shopee: AcompanhamentoPrazo;
+  mercado_livre: AcompanhamentoPrazo;
+  avulso: AcompanhamentoPrazo;
+}
+
+/** Item da lista — motoboy ou região conforme `agrupar`. */
+export interface AcompanhamentoItem {
+  data: string;
+  motoboy_id?: number | null;
+  motoboy_nome?: string | null;
+  regiao?: string | null;
+  cep_predominante?: string | null;
+  responsaveis?: number | null;
+  responsaveis_resumo?: AcompanhamentoResponsavelResumo[] | null;
   pedidos: number;
   entregues: number;
   em_rota: number;
   ausente_ou_ocorrencias: number;
   rota?: string | null;
+  rota_status?: string | null;
   distancia_tempo?: string | null;
   ultima_entrega?: string | null;
   sla?: number | null;
   sum_shopee?: number;
   sum_mercado?: number;
   sum_avulso?: number;
+  entregues_d0?: number;
+  entregues_d1?: number;
+  prazo_em_aberto?: number;
+  prazo_fora?: number;
+  pct_d0?: number;
+  pct_d1?: number;
+  estado_d1?: string;
 }
+
+/** @deprecated Use AcompanhamentoItem — alias de compatibilidade. */
+export type AcompanhamentoMotoboyItem = AcompanhamentoItem;
 
 export interface AcompanhamentoTotais {
   pedidos: number;
@@ -27,11 +68,23 @@ export interface AcompanhamentoTotais {
   entradas?: number | null;
   saidas?: number | null;
   pct_saida_sobre_entrada?: number | null;
+  aguardando_saida?: number | null;
+  outras_situacoes?: number | null;
+  entregues_d0?: number;
+  entregues_d1?: number;
+  prazo_em_aberto?: number;
+  prazo_fora?: number;
+  pct_d0?: number;
+  pct_d1?: number;
+  estado_d1?: string;
+  prazo?: AcompanhamentoPrazo | null;
+  prazo_por_servico?: AcompanhamentoPrazoPorServico | null;
 }
 
 export interface AcompanhamentoDiaResponse {
-  items: AcompanhamentoMotoboyItem[];
+  items: AcompanhamentoItem[];
   totais: AcompanhamentoTotais;
+  agrupar?: AgruparModo;
   data_inicio?: string | null;
   data_fim?: string | null;
 }
@@ -41,6 +94,10 @@ export interface AcompanhamentoServicoBreakdown {
   pendentes: number;
   entregues: number;
   ausentes: number;
+  entregues_d0?: number;
+  entregues_d1?: number;
+  pct_d0?: number;
+  pct_d1?: number;
 }
 
 export interface AcompanhamentoPorServico {
@@ -73,6 +130,12 @@ export type PeriodoParams = {
   modo?: "pendentes" | "saidas";
 };
 
+export type AcompanhamentoDiaOpts = {
+  motoboyId?: number;
+  agrupar?: AgruparModo;
+  regiao?: string;
+};
+
 function buildPeriodoQuery(periodo?: PeriodoParams): Record<string, string | number> {
   if (!periodo) return {};
   const out: Record<string, string | number> = {};
@@ -88,6 +151,21 @@ function buildPeriodoQuery(periodo?: PeriodoParams): Record<string, string | num
   }
   if (periodo.modo) out.modo = periodo.modo;
   return out;
+}
+
+function emptyTotais(): AcompanhamentoTotais {
+  return {
+    pedidos: 0,
+    entregues: 0,
+    em_rota: 0,
+    ausente_ou_ocorrencias: 0,
+    sla: null,
+    entrada_habilitada: false,
+    entradas: null,
+    saidas: null,
+    pct_saida_sobre_entrada: null,
+    aguardando_saida: null,
+  };
 }
 
 export async function getAcompanhamentoSaidasDia(
@@ -106,27 +184,27 @@ export async function getAcompanhamentoSaidasDia(
 
 export async function getAcompanhamentoDia(
   dataOrPeriodo: string | PeriodoParams,
-  motoboyId?: number
+  motoboyIdOrOpts?: number | AcompanhamentoDiaOpts
 ): Promise<AcompanhamentoDiaResponse> {
   const params: Record<string, string | number> =
     typeof dataOrPeriodo === "string"
       ? { data: dataOrPeriodo }
       : { ...buildPeriodoQuery(dataOrPeriodo) };
-  if (motoboyId != null) params.motoboy_id = motoboyId;
+
+  const opts: AcompanhamentoDiaOpts =
+    typeof motoboyIdOrOpts === "number"
+      ? { motoboyId: motoboyIdOrOpts }
+      : motoboyIdOrOpts ?? {};
+
+  if (opts.motoboyId != null) params.motoboy_id = opts.motoboyId;
+  if (opts.agrupar) params.agrupar = opts.agrupar;
+  if (opts.regiao) params.regiao = opts.regiao;
+
   const { data: res } = await client.get<AcompanhamentoDiaResponse>("/acompanhamento/dia", { params });
   return {
     items: res.items ?? [],
-    totais: res.totais ?? {
-      pedidos: 0,
-      entregues: 0,
-      em_rota: 0,
-      ausente_ou_ocorrencias: 0,
-      sla: null,
-      entrada_habilitada: false,
-      entradas: null,
-      saidas: null,
-      pct_saida_sobre_entrada: null,
-    },
+    totais: res.totais ?? emptyTotais(),
+    agrupar: (res.agrupar as AgruparModo) || opts.agrupar || "motoboy",
     data_inicio: res.data_inicio,
     data_fim: res.data_fim,
   };

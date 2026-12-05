@@ -24,6 +24,8 @@ type Props = {
   semantic: SemanticKey;
   variant?: KpiCardVariant;
   microLabel?: string;
+  /** Sufixo no valor (ex.: "%"). */
+  valueSuffix?: string;
   progress?: number | null;
   onPress?: () => void;
 };
@@ -36,6 +38,7 @@ export default function KpiCard({
   semantic,
   variant = "filledSoft",
   microLabel,
+  valueSuffix,
   progress,
   onPress,
 }: Props) {
@@ -45,7 +48,7 @@ export default function KpiCard({
   const tone = tones[semantic];
   const { ms } = useFontScale();
   const filled = variant === "filledSoft";
-  const displayValue = formatInteger(value);
+  const displayValue = `${formatInteger(value)}${valueSuffix ?? ""}`;
   const accessibilityBits = [title, displayValue, subtitle, microLabel].filter(Boolean).join(", ");
 
   const styles = useMemo(
