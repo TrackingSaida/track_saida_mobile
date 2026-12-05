@@ -4,6 +4,7 @@ import StaffGestaoScreen from "../screens/StaffGestaoScreen";
 import IndicadoresOperacaoScreen from "../features/operacao/screens/IndicadoresOperacaoScreen";
 import AcompanharOperacaoScreen from "../features/operacao/screens/AcompanharOperacaoScreen";
 import AcompanharMotoboyDiaScreen from "../features/operacao/screens/AcompanharMotoboyDiaScreen";
+import AcompanharRegiaoDiaScreen from "../features/operacao/screens/AcompanharRegiaoDiaScreen";
 import type { GestaoStackParamList } from "./staffStackTypes";
 import { useThemeColors } from "../theme/colors";
 
@@ -31,6 +32,11 @@ export default function GestaoStack() {
       <Stack.Screen
         name="AcompanharMotoboyDia"
         component={AcompanharMotoboyDiaScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="AcompanharRegiaoDia"
+        component={AcompanharRegiaoDiaScreen}
         options={{ headerShown: false }}
       />
     </Stack.Navigator>
