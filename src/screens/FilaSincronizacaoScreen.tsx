@@ -36,6 +36,7 @@ import {
 import { transferirBaseColeta } from "../features/operacao/coletasApi";
 import { isOnline } from "../services/outbox/networkStatus";
 import { formatApiError } from "../utils/formatApiError";
+import { friendlyOutboxActionError } from "../services/outbox/friendlyOutboxError";
 
 type Props = NativeStackScreenProps<MaisStackParamList, "FilaSincronizacao">;
 
@@ -432,7 +433,15 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
                   {` · ${labelState(action.state)}`}
                   {action.attempts > 0 ? ` · tentativas ${action.attempts}` : ""}
                 </Text>
-                {action.lastError ? <Text style={styles.errorText}>{action.lastError}</Text> : null}
+                {action.lastError ? (
+                  <Text style={styles.errorText}>
+                    {friendlyOutboxActionError({
+                      lastError: action.lastError,
+                      codigo: action.item?.codigo,
+                      baseNome: action.baseNome,
+                    })}
+                  </Text>
+                ) : null}
                 <View style={styles.rowActions}>
                   <TouchableOpacity
                     style={styles.actionBtn}

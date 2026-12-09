@@ -5,6 +5,8 @@ export interface JwtClaims {
   /** Nome amigável da base (JWT); fallback operacional: sub_base. */
   sub_base_nome?: string;
   role?: number;
+  /** Flag de perfil coletador (staff JWT). */
+  coletador?: boolean;
   tipo_owner?: string;
   ignorar_coleta?: boolean;
   modo_operacao?: string;
