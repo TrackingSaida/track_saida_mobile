@@ -268,7 +268,7 @@ export function mensagemErroVolumeColetaPendente(baseId: number): string | null 
   );
   if (failed.length > 0) {
     // Não expor lastError técnico (ex.: "Network Error") ao operador.
-    return "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar.";
+    return "Há pacotes com erro de envio nesta base. Você pode finalizar; toque em Tentar de novo na Fila para enviar.";
   }
   return null;
 }
@@ -297,6 +297,17 @@ export async function enqueueColetaFinalizar(params: {
       modoFinalizar: params.modo,
       idExecucao: params.idExecucao ?? existing.idExecucao,
     });
+    void import("../telemetry/telemetryClient").then(({ trackTelemetry }) =>
+      trackTelemetry({
+        event_name: "coleta_finalize_enqueued",
+        client_action_id: existing.clientActionId,
+        props: {
+          kind: "coleta_finalizar",
+          source: "existing",
+          base_id: params.baseId,
+        },
+      })
+    );
     void processOutboxQueue();
     return {
       queued: true,
@@ -331,6 +342,17 @@ export async function enqueueColetaFinalizar(params: {
   await useOutboxStore.getState().refresh();
   console.info(
     `[audit_coleta] outbox_enqueued kind=coleta_finalizar actionId=${actionId} baseId=${params.baseId} modo=${params.modo}`
+  );
+  void import("../telemetry/telemetryClient").then(({ trackTelemetry }) =>
+    trackTelemetry({
+      event_name: "coleta_finalize_enqueued",
+      client_action_id: clientActionId,
+      props: {
+        kind: "coleta_finalizar",
+        source: params.modo,
+        base_id: params.baseId,
+      },
+    })
   );
   void processOutboxQueue();
   return { queued: true, actionId, clientActionId };

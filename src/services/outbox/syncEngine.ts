@@ -37,6 +37,7 @@ import { useColetaTransferPendingStore } from "../../store/coletaTransferPending
 import { useAuthStore } from "../../store/authStore";
 import { permiteLeituraColeta, permiteManualColeta } from "../../utils/role";
 import { rollbackColetaLeituraTotais, unbumpTotais } from "./coletaTotaisHelpers";
+import { outboxTelemetryErrorCode } from "./friendlyOutboxError";
 import {
   buildRouteReconcileDeps,
   reconcileActiveRouteState,
@@ -936,8 +937,24 @@ export async function processOutboxQueue(): Promise<void> {
       useOutboxStore.getState().setLastSyncError(null);
     }
 
+    const allActions = (await loadManifest()).actions;
+    // Não processa finalizar enquanto houver volume da mesma base (pending/syncing/failed).
+    // Evita loop a cada 30s com volume failed (só volta via Tentar de novo).
     const queue = orderOutboxQueue(
-      (await loadManifest()).actions.filter((a) => a.state === "pending")
+      allActions.filter((a) => {
+        if (a.state !== "pending") return false;
+        if (a.kind === "coleta_finalizar" && a.baseId != null) {
+          const volumeBloqueia = allActions.some(
+            (v) =>
+              v.actionId !== a.actionId &&
+              v.baseId === a.baseId &&
+              isColetaVolumeOutboxKind(v.kind) &&
+              (v.state === "pending" || v.state === "syncing" || v.state === "failed")
+          );
+          if (volumeBloqueia) return false;
+        }
+        return true;
+      })
     );
 
     for (const action of queue) {
@@ -1000,20 +1017,47 @@ export async function processOutboxQueue(): Promise<void> {
               : attempts >= MAX_ATTEMPTS || permanent
                 ? "failed"
                 : "pending",
-          lastError: msg,
+          // Adiamento não é falha — não polui Fila/banner com lastError de espera.
+          lastError: finalizarAguardandoVolume ? latest.lastError ?? null : msg,
         };
         await persistAction(failed);
-        useOutboxStore.getState().setLastSyncError(msg);
+        if (!finalizarAguardandoVolume) {
+          useOutboxStore.getState().setLastSyncError(msg);
+        }
         auditSync(
-          failed.state === "failed" ? "sync_failed_final" : "sync_fail",
+          finalizarAguardandoVolume
+            ? "sync_defer_finalizar"
+            : failed.state === "failed"
+              ? "sync_failed_final"
+              : "sync_fail",
           failed,
           `permanent=${permanent} error=${msg.replace(/\s+/g, "_").slice(0, 160)}`
         );
-        trackSyncStage("fail", failed, action.createdAt || Date.now(), {
-          error_code: msg.replace(/\s+/g, "_").slice(0, 80),
-        });
+        if (!finalizarAguardandoVolume) {
+          trackSyncStage("fail", failed, action.createdAt || Date.now(), {
+            error_code: msg.replace(/\s+/g, "_").slice(0, 80),
+          });
+          if (isColetaOutboxKind(failed.kind)) {
+            const errorCode = outboxTelemetryErrorCode(e);
+            void import("../telemetry/telemetryClient").then(({ trackTelemetry }) =>
+              trackTelemetry({
+                event_name: "coleta_sync_fail",
+                client_action_id: failed.clientActionId,
+                id_saida: failed.idSaidas[0] ?? null,
+                props: {
+                  kind: failed.kind,
+                  error_code: errorCode,
+                  source: failed.state === "failed" ? "final" : "retryable",
+                  ...(typeof failed.baseId === "number" ? { base_id: failed.baseId } : {}),
+                },
+              })
+            );
+          }
+        }
 
         if (isNetworkOrTimeoutError(e)) break;
+        // Adiamento: não dorme — sai do loop; volume failed só retoma com retry manual.
+        if (finalizarAguardandoVolume) break;
         if (failed.state === "pending") {
           await sleep(Math.min(2000 * attempts + Math.floor(Math.random() * 400), 8000));
         }

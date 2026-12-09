@@ -16,6 +16,7 @@ import {
   retryAllFailedOutboxActions,
 } from "../services/outbox/syncEngine";
 import { isColetaOutboxKind, isColetaVolumeOutboxKind } from "../services/outbox/types";
+import { friendlyOutboxErrorText } from "../services/outbox/friendlyOutboxError";
 import { navigateToFilaSincronizacao } from "../navigation/navigateToFilaSincronizacao";
 
 export default function PendingSyncBanner() {
@@ -63,11 +64,12 @@ export default function PendingSyncBanner() {
   const failed = actions.filter((a) => a.state === "failed");
   const hasFailed = failed.length > 0;
   const failedVolume = failed.find((a) => isColetaVolumeOutboxKind(a.kind));
-  const errorText =
+  const errorRaw =
     failedVolume?.lastError ||
     lastSyncError ||
     failed[0]?.lastError ||
     null;
+  const errorText = errorRaw ? friendlyOutboxErrorText(errorRaw) : null;
   const coletaPending = actions.filter(
     (a) =>
       (a.state === "pending" || a.state === "failed" || a.state === "syncing") &&

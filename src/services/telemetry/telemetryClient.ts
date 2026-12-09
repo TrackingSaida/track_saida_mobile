@@ -14,6 +14,8 @@ export type TelemetryEventName =
   | "baixa_confirm_tap"
   | "outbox_enqueued"
   | "outbox_sync_stage"
+  | "coleta_finalize_enqueued"
+  | "coleta_sync_fail"
   | "app_foreground"
   | "device_snapshot";
 
@@ -138,6 +140,7 @@ export async function flushTelemetry(): Promise<void> {
     return;
   }
   if (!buffer.length) return;
+  // Sessão autenticada (motoboy ou operador/admin/coletador) — API resolve o ator.
   if (!useAuthStore.getState().token) return;
 
   flushing = true;

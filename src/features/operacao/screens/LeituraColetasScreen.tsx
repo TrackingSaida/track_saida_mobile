@@ -108,7 +108,7 @@ interface UltimaLeituraLocal {
 
 const TOTAIS_VAZIOS: TotaisColetaBase = { total: 0, shopee: 0, mercado_livre: 0, avulso: 0 };
 
-type FeedbackTipo = "sucesso" | "duplicado" | "erro" | "info";
+type FeedbackTipo = "sucesso" | "duplicado" | "erro" | "info" | "aviso";
 
 interface FeedbackVisual {
   tipo: FeedbackTipo;
@@ -1816,7 +1816,9 @@ export default function LeituraColetasScreen() {
 
   const feedbackColors = useCallback((tipo: FeedbackTipo) => {
     if (tipo === "sucesso") return { bg: "rgba(25,135,84,0.16)", border: "rgba(25,135,84,0.4)", fg: "#198754" };
-    if (tipo === "duplicado") return { bg: "rgba(255,193,7,0.18)", border: "rgba(200,150,0,0.4)", fg: "#856404" };
+    if (tipo === "duplicado" || tipo === "aviso") {
+      return { bg: "rgba(255,193,7,0.18)", border: "rgba(200,150,0,0.4)", fg: "#856404" };
+    }
     if (tipo === "erro") return { bg: "rgba(220,53,69,0.16)", border: "rgba(220,53,69,0.4)", fg: "#dc3545" };
     return { bg: "rgba(13,110,253,0.16)", border: "rgba(13,110,253,0.36)", fg: "#0d6efd" };
   }, []);
@@ -2289,13 +2291,7 @@ export default function LeituraColetasScreen() {
         }
       }
     }
-    if (baseTemVolumeColetaPendente(baseId)) {
-      Alert.alert(
-        "Erro de sincronização",
-        "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar."
-      );
-      return;
-    }
+    const tinhaFalhaSync = baseTemVolumeColetaPendente(baseId);
     setLoading(true);
     try {
       await enqueueColetaFinalizar({
@@ -2307,7 +2303,14 @@ export default function LeituraColetasScreen() {
       });
       playSound("success");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      pushFeedback("sucesso", "Coleta finalizada. Será enviada ao sincronizar.");
+      if (tinhaFalhaSync) {
+        pushFeedback(
+          "aviso",
+          "Coleta finalizada localmente. Ainda há pacotes com erro de envio — toque em Tentar de novo na Fila."
+        );
+      } else {
+        pushFeedback("sucesso", "Coleta finalizada. Será enviada ao sincronizar.");
+      }
       setSituacaoPorBaseId((prev) => {
         const atual = prev[baseId];
         if (!atual) return prev;
