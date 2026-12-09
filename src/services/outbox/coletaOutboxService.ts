@@ -267,10 +267,8 @@ export function mensagemErroVolumeColetaPendente(baseId: number): string | null 
       a.state === "failed"
   );
   if (failed.length > 0) {
-    return (
-      failed[0]?.lastError ||
-      "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar."
-    );
+    // Não expor lastError técnico (ex.: "Network Error") ao operador.
+    return "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar.";
   }
   return null;
 }

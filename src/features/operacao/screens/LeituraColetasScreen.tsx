@@ -65,7 +65,6 @@ import {
   enqueueColetaFinalizar,
   enqueueColetaLeitura,
   enqueueColetaQuantidades,
-  mensagemErroVolumeColetaPendente,
 } from "../../../services/outbox/coletaOutboxService";
 import {
   emptyBaseLocalState,
@@ -2293,8 +2292,7 @@ export default function LeituraColetasScreen() {
     if (baseTemVolumeColetaPendente(baseId)) {
       Alert.alert(
         "Erro de sincronização",
-        mensagemErroVolumeColetaPendente(baseId) ||
-          "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar."
+        "Há pacotes com erro de sincronização nesta base. Toque em Tentar de novo antes de finalizar."
       );
       return;
     }
