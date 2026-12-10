@@ -1,6 +1,6 @@
 {
   "name": "track_saida_mobile",
-  "version": "1.16.17",
+  "version": "1.16.18",
   "main": "index.ts",
   "scripts": {
     "postinstall": "patch-package",
