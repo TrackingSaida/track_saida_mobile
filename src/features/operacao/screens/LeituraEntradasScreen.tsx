@@ -34,10 +34,12 @@ import { playSound } from "../../../utils/sound";
 import { ScanFrameOverlay } from "../components/ScanFrameOverlay";
 import { classifyCodigoParaOperacao, inferServicoSaida } from "../parseCodigoQr";
 import {
+  getEntradaAguardando,
   getEntradaResumoDia,
   lancarAvulsoEntrada,
   lerEntrada,
   mensagemErroEntrada,
+  type EntradaAguardandoItem,
   type EntradaResumoDia,
 } from "../entradasApi";
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
@@ -101,6 +103,12 @@ function labelServicoUi(servico?: string | null, codigo?: string): string {
   return "Avulso";
 }
 
+function formatarColeta(iso?: string | null): string {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (!m) return "—";
+  return `${m[3]}/${m[2]} ${m[4]}:${m[5]}`;
+}
+
 function labelStatusUi(status: StatusLeitura): string {
   if (status === "sucesso") return "Entrada registrada";
   if (status === "duplicado") return "Já na base";
@@ -129,7 +137,7 @@ export default function LeituraEntradasScreen() {
   const photoCaptureActive = usePhotoCaptureStore((s) => s.hardwareBusy);
   const habilitada = effectivePodeRealizarEntrada(currentUser);
   const podeManual = effectivePodeDigitarCodigoManual(currentUser);
-  const podeAvulso = effectivePodeCriarAvulsoColeta(currentUser);
+  const podeAvulsoColeta = effectivePodeCriarAvulsoColeta(currentUser);
 
   const [permission, requestPermission] = useCameraPermissions();
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -147,6 +155,13 @@ export default function LeituraEntradasScreen() {
   const holdScannerCamera = avulsoModalVisible || photoCaptureActive;
   const [resumoDia, setResumoDia] = useState<EntradaResumoDia>(RESUMO_DIA_VAZIO);
   const [resumoLoading, setResumoLoading] = useState(false);
+  const [controleAtivo, setControleAtivo] = useState(
+    currentUser?.exigir_coleta_antes_da_entrada === true
+  );
+  const [fila, setFila] = useState<EntradaAguardandoItem[]>([]);
+  const [filaTotal, setFilaTotal] = useState(0);
+  const [filaLimite, setFilaLimite] = useState(30);
+  const podeAvulso = podeAvulsoColeta && !controleAtivo;
   const [opcoesCameraAbertas, setOpcoesCameraAbertas] = useState(false);
   const cameraPausadaPorLeituras = useRef(false);
   const scanLocked = useRef(false);
@@ -198,6 +213,13 @@ export default function LeituraEntradasScreen() {
           borderColor: colors.inputBorder,
           marginBottom: 16,
         },
+        filaItem: {
+          paddingVertical: 8,
+          borderTopWidth: 1,
+          borderTopColor: colors.inputBorder,
+        },
+        filaCodigo: { fontSize: 15, fontWeight: "700", color: colors.text },
+        filaMeta: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
         sessaoTitulo: {
           fontSize: 13,
           fontWeight: "700",
@@ -486,10 +508,23 @@ export default function LeituraEntradasScreen() {
     }
   }, [habilitada]);
 
+  const loadAguardando = useCallback(async () => {
+    if (!habilitada) return;
+    try {
+      const data = await getEntradaAguardando(filaLimite);
+      setControleAtivo(!!data.controle_ativo);
+      setFilaTotal(Number(data.total || 0));
+      setFila(Array.isArray(data.itens) ? data.itens : []);
+    } catch {
+      // Mantém a última fila conhecida.
+    }
+  }, [filaLimite, habilitada]);
+
   useFocusEffect(
     useCallback(() => {
       void loadResumoDia();
-    }, [loadResumoDia])
+      void loadAguardando();
+    }, [loadAguardando, loadResumoDia])
   );
 
   const pushFeedback = useCallback((tipo: FeedbackTipo, msg: string, codigo?: string) => {
@@ -649,6 +684,7 @@ export default function LeituraEntradasScreen() {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           pushFeedback("sucesso", "Entrada registrada", c);
         }
+        void loadAguardando();
       } catch (err) {
         const ax = err as {
           response?: {
@@ -688,7 +724,7 @@ export default function LeituraEntradasScreen() {
         }, SCAN_UNLOCK_MS);
       }
     },
-    [appendLeitura, aplicarResumoLocal, pushFeedback]
+    [appendLeitura, aplicarResumoLocal, loadAguardando, pushFeedback]
   );
 
   const onBarcode = useCallback(
@@ -866,6 +902,34 @@ export default function LeituraEntradasScreen() {
             <Ionicons name="list-outline" size={20} color="#0F766E" />
           </TouchableOpacity>
         </View>
+
+        {controleAtivo ? (
+          <View style={styles.resumoCard}>
+            <Text style={styles.sessaoTitulo}>Coletados aguardando entrada</Text>
+            <Text style={styles.totalLegenda}>
+              {filaTotal === 0
+                ? "Nenhum pacote coletado aguardando entrada."
+                : `${filaTotal} ${filaTotal === 1 ? "pacote ainda não chegou" : "pacotes ainda não chegaram"} nesta base.`}
+            </Text>
+            {fila.map((item) => (
+              <View key={String(item.id_saida)} style={styles.filaItem}>
+                <Text style={styles.filaCodigo}>{item.codigo}</Text>
+                <Text style={styles.filaMeta}>
+                  {(item.servico || "—") + " · " + formatarColeta(item.coletado_em)}
+                </Text>
+              </View>
+            ))}
+            {fila.length < filaTotal && filaLimite < 100 ? (
+              <TouchableOpacity
+                onPress={() => setFilaLimite((n) => Math.min(n + 30, 100))}
+                accessibilityRole="button"
+                accessibilityLabel="Ver mais pacotes coletados"
+              >
+                <Text style={[styles.filaMeta, { color: colors.primary, marginTop: 10 }]}>Ver mais</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
       </ScrollView>
 
       <Modal
