@@ -33,6 +33,8 @@ export interface JwtClaims {
   confirmacao_saida_sessoes_habilitada?: boolean;
   /** Com coleta ativa: true impede saída sem coleta; false avisa e permite. */
   bloquear_saida_sem_coleta?: boolean;
+  /** Entrada só de pacote já coletado; saída não pula a entrada. */
+  exigir_coleta_antes_da_entrada?: boolean;
   [key: string]: unknown;
 }
 

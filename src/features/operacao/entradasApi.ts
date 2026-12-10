@@ -29,6 +29,21 @@ export interface EntradaResumoDia {
   sum_avulso: number;
 }
 
+export interface EntradaAguardandoItem {
+  id_saida: number;
+  codigo: string;
+  servico?: string | null;
+  coletado_em?: string | null;
+}
+
+export interface EntradaAguardando {
+  controle_ativo: boolean;
+  total: number;
+  limit: number;
+  offset: number;
+  itens: EntradaAguardandoItem[];
+}
+
 export async function lerEntrada(params: {
   codigo: string;
   origem?: "camera" | "manual";
@@ -60,6 +75,14 @@ export async function lancarAvulsoEntrada(params: {
     ...(keys.length ? { foto_object_keys: keys } : {}),
     ...(ids[0] ? { photo_id: ids[0] } : {}),
     ...(ids.length ? { photo_ids: ids } : {}),
+  });
+  return data;
+}
+
+/** Pacotes coletados que ainda não tiveram entrada. Fora do resumo do bip. */
+export async function getEntradaAguardando(limit = 30): Promise<EntradaAguardando> {
+  const { data } = await client.get<EntradaAguardando>("/entradas/aguardando", {
+    params: { limit, offset: 0 },
   });
   return data;
 }

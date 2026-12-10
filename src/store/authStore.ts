@@ -57,6 +57,7 @@ type MeFlagsFromAuth = Pick<
   | "entrada_obrigatoria_habilitada"
   | "pode_realizar_entrada"
   | "bloquear_saida_sem_coleta"
+  | "exigir_coleta_antes_da_entrada"
   | "devolucao_sub_base_habilitada"
   | "ignorar_coleta"
   | "modo_operacao"
@@ -87,6 +88,9 @@ async function fetchMeFlagsFromAuth(token: string): Promise<Partial<MeFlagsFromA
     }
     if (typeof data.bloquear_saida_sem_coleta === "boolean") {
       patch.bloquear_saida_sem_coleta = data.bloquear_saida_sem_coleta;
+    }
+    if (typeof data.exigir_coleta_antes_da_entrada === "boolean") {
+      patch.exigir_coleta_antes_da_entrada = data.exigir_coleta_antes_da_entrada;
     }
     if (typeof data.devolucao_sub_base_habilitada === "boolean") {
       patch.devolucao_sub_base_habilitada = data.devolucao_sub_base_habilitada;
