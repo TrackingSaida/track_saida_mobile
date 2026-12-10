@@ -445,9 +445,14 @@ export interface UploadAvulsoFotoPendingParams {
 
 function getErrorMessage(e: unknown): string {
   if (e && typeof e === "object" && "response" in e) {
-    const ax = e as AxiosError<{ detail?: string }>;
+    const ax = e as AxiosError<{ detail?: string | { code?: string; message?: string } }>;
     const detail = ax.response?.data?.detail;
-    if (detail) return typeof detail === "string" ? detail : JSON.stringify(detail);
+    if (typeof detail === "string" && detail.trim()) return detail.trim();
+    if (detail && typeof detail === "object") {
+      if (typeof detail.message === "string" && detail.message.trim()) return detail.message.trim();
+      if (typeof detail.code === "string" && detail.code.trim()) return detail.code.trim();
+      return JSON.stringify(detail);
+    }
     if (ax.response?.status) return `Erro ${ax.response.status}`;
   }
   if (e instanceof Error) return e.message;
@@ -458,6 +463,27 @@ function isObsoleteDeliveryActionError(e: unknown): boolean {
   if (!e || typeof e !== "object" || !("response" in e)) return false;
   const ax = e as AxiosError<{ detail?: { code?: string } }>;
   return ax.response?.status === 409 && ax.response?.data?.detail?.code === "ACAO_PEDIDO_OBSOLETA";
+}
+
+/** 422: já há 3 fotos no (evento, tentativa) — sync deve pular e seguir a baixa. */
+export function isMaxFotosEventoError(e: unknown): boolean {
+  if (e && typeof e === "object" && "response" in e) {
+    const ax = e as AxiosError<{ detail?: { code?: string } | string }>;
+    if (ax.response?.status === 422) {
+      const detail = ax.response.data?.detail;
+      if (detail && typeof detail === "object" && detail.code === "MAX_FOTOS_EVENTO") return true;
+      if (typeof detail === "string" && /MAX_FOTOS_EVENTO/i.test(detail)) return true;
+    }
+  }
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  if (/MAX_FOTOS_EVENTO/i.test(msg)) return true;
+  try {
+    const parsed = JSON.parse(msg) as { code?: string };
+    if (parsed?.code === "MAX_FOTOS_EVENTO") return true;
+  } catch {
+    /* ignore */
+  }
+  return false;
 }
 
 /**

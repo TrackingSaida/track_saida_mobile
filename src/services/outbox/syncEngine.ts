@@ -12,7 +12,7 @@ import {
   type ServicoColeta,
 } from "../../features/operacao/coletasApi";
 import { isNetworkOrTimeoutError, isTransientRefreshError } from "../apiClient";
-import { uploadAvulsoFotoPending } from "../deliveryPhotoService";
+import { isMaxFotosEventoError, uploadAvulsoFotoPending } from "../deliveryPhotoService";
 import {
   loadManifest,
   persistAction,
@@ -44,6 +44,7 @@ import {
 } from "../../features/entregas/utils/routeReconcile";
 import { applyRouteSyncFromResponse } from "../../features/entregas/utils/routeActiveSync";
 import {
+  SKIPPED_MAX_FOTOS_KEY,
   uploadAusentePhotosForDeliveryIds,
   uploadDevolucaoPhotosForDeliveryIds,
   uploadEntreguePhotosForDeliveryIds,
@@ -655,9 +656,10 @@ function isPermanentSyncError(e: unknown): boolean {
     return status >= 400 && status < 500;
   }
   const msg = e instanceof Error ? e.message : String(e);
-  return /CAMPOS_OBRIGATORIOS|STATUS_INVALIDO|STATUS_FINALIZADO|FOTO_OBRIGATORIA|MAX_FOTOS|REQUER_NOVA_TENTATIVA|\b422\b|\b403\b|\b404\b/i.test(
+  // MAX_FOTOS_EVENTO é tratado como soft-success no upload (não permanente aqui).
+  return /CAMPOS_OBRIGATORIOS|STATUS_INVALIDO|STATUS_FINALIZADO|FOTO_OBRIGATORIA|REQUER_NOVA_TENTATIVA|\b422\b|\b403\b|\b404\b/i.test(
     msg
-  );
+  ) && !/MAX_FOTOS_EVENTO/i.test(msg);
 }
 
 function errorMessage(e: unknown): string {
@@ -899,7 +901,23 @@ async function processOneAction(action: OutboxDeliveryAction): Promise<void> {
         await discardObsoleteAction(current);
         return;
       }
-      throw error;
+      // Limite de fotos no servidor: segue para marcar (idempotente se já ENTREGUE).
+      if (isMaxFotosEventoError(error)) {
+        auditSync("sync_photos_max_fotos_soft", current);
+        const softPhotos = current.photos.map((photo) =>
+          photo.status === "uploaded" && (photo.uploadedKeys?.length ?? 0) > 0
+            ? photo
+            : {
+                ...photo,
+                status: "uploaded" as const,
+                uploadedKeys: [SKIPPED_MAX_FOTOS_KEY],
+              }
+        );
+        current = { ...current, photos: softPhotos };
+        await persistAction(current);
+      } else {
+        throw error;
+      }
     }
   }
 

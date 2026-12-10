@@ -92,7 +92,8 @@ export async function enqueueEntregueCompletion(params: {
 }): Promise<EnqueueCompletionResult> {
   const clientActionId = params.clientActionId || createClientActionId();
   const idSaidas = [...new Set(params.idSaidas.filter((id) => id > 0))];
-  const photoIds = params.photoUris.map(() => createPhotoId());
+  const photoUris = params.photoUris.slice(0, 3);
+  const photoIds = photoUris.map(() => createPhotoId());
 
   await assertNoOppositePending(idSaidas, "entregue");
 
@@ -120,7 +121,7 @@ export async function enqueueEntregueCompletion(params: {
   }
 
   const actionId = createActionId();
-  const photoEntries = await copyPhotosForAction(actionId, params.photoUris);
+  const photoEntries = await copyPhotosForAction(actionId, photoUris);
   const action: OutboxDeliveryAction = {
     actionId,
     clientActionId,
@@ -165,7 +166,8 @@ export async function enqueueAusenteCompletion(params: {
 }): Promise<EnqueueCompletionResult> {
   const clientActionId = params.clientActionId || createClientActionId();
   const idSaidas = [...new Set(params.idSaidas.filter((id) => id > 0))];
-  const photoIds = params.photoUris.map(() => createPhotoId());
+  const photoUris = params.photoUris.slice(0, 3);
+  const photoIds = photoUris.map(() => createPhotoId());
 
   await assertNoOppositePending(idSaidas, "ausente");
 
@@ -185,7 +187,7 @@ export async function enqueueAusenteCompletion(params: {
   }
 
   const actionId = createActionId();
-  const photoEntries = await copyPhotosForAction(actionId, params.photoUris);
+  const photoEntries = await copyPhotosForAction(actionId, photoUris);
   const action: OutboxDeliveryAction = {
     actionId,
     clientActionId,
@@ -229,7 +231,8 @@ export async function enqueueDevolucaoCompletion(params: {
 }): Promise<EnqueueCompletionResult> {
   const clientActionId = params.clientActionId || createClientActionId();
   const idSaidas = [...new Set(params.idSaidas.filter((id) => id > 0))];
-  const photoIds = params.photoUris.map(() => createPhotoId());
+  const photoUris = params.photoUris.slice(0, 3);
+  const photoIds = photoUris.map(() => createPhotoId());
 
   if (photoIds.length === 0) {
     throw new Error("Tire a foto do comprovante de devolução antes de confirmar.");
@@ -249,7 +252,7 @@ export async function enqueueDevolucaoCompletion(params: {
   }
 
   const actionId = createActionId();
-  const photoEntries = await copyPhotosForAction(actionId, params.photoUris);
+  const photoEntries = await copyPhotosForAction(actionId, photoUris);
   const action: OutboxDeliveryAction = {
     actionId,
     clientActionId,

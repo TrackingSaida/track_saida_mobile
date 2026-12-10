@@ -345,7 +345,7 @@ export default function FormEntregaConcluida({
     void (async () => {
       const draft = await loadDeliveryPhotoDraftRecord("entregue", idSaida);
       if (cancelled) return;
-      setPhotos((draft?.photoUris || []).map((uri) => ({ uri })));
+      setPhotos((draft?.photoUris || []).slice(0, MAX_PHOTOS).map((uri) => ({ uri })));
       const fields = draft?.kind === "entregue" ? draft.fields : undefined;
       setTipoRecebedor(fields?.tipoRecebedor || "Comprador");
       setNomeRecebedor(fields?.nomeRecebedor || destinatarioPreenchido?.trim() || "");
@@ -417,7 +417,8 @@ export default function FormEntregaConcluida({
     attemptId: string,
     source: "camera" | "gallery"
   ) => {
-    const next = [...photos, { uri }];
+    if (photos.length >= MAX_PHOTOS) return;
+    const next = [...photos, { uri }].slice(0, MAX_PHOTOS);
     setPhotos(next);
     void trackBaixaFotoStage({
       stage: "form_attached",

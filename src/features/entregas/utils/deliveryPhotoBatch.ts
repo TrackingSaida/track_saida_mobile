@@ -1,4 +1,7 @@
-import { uploadDeliveryPhoto } from "../../../services/deliveryPhotoService";
+import {
+  isMaxFotosEventoError,
+  uploadDeliveryPhoto,
+} from "../../../services/deliveryPhotoService";
 import { createPhotoId } from "../../../services/outbox/types";
 import type { AxiosError } from "axios";
 
@@ -7,6 +10,9 @@ export type PhotoUploadInput = {
   photoId?: string;
   objectKey?: string;
 };
+
+/** Marcador local: foto pulada porque o servidor já está no limite de 3. */
+export const SKIPPED_MAX_FOTOS_KEY = "skipped:max_fotos";
 
 const UPLOAD_CONCURRENCY = 3;
 
@@ -51,6 +57,7 @@ async function uploadPhotosForDeliveryIds(
     const filename = photo.uri.split("/").pop() || "foto.jpg";
     let objectKey = photo.objectKey;
     let lastObsoleteError: unknown = null;
+    let hitMaxFotos = false;
     for (const idSaida of targets) {
       try {
         objectKey = await uploadDeliveryPhoto({
@@ -66,10 +73,16 @@ async function uploadPhotosForDeliveryIds(
           clientActionId,
         });
       } catch (error) {
+        if (isMaxFotosEventoError(error)) {
+          // Servidor já tem 3 fotos neste evento/tentativa — não falha a ação.
+          hitMaxFotos = true;
+          break;
+        }
         if (!isObsoleteDeliveryActionError(error)) throw error;
         lastObsoleteError = error;
       }
     }
+    if (hitMaxFotos) return objectKey || SKIPPED_MAX_FOTOS_KEY;
     if (!objectKey) throw lastObsoleteError;
     return objectKey;
   });
