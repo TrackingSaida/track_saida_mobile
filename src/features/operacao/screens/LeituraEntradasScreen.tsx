@@ -43,6 +43,8 @@ import {
   type EntradaResumoDia,
 } from "../entradasApi";
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
+import AvulsoSelecionarModal from "../components/AvulsoSelecionarModal";
+import type { AvulsoPendenteItem } from "../saidasApi";
 import { useScannerTorch } from "../../entregas/hooks/useScannerTorch";
 import ScannerTorchButton from "../../entregas/components/ScannerTorchButton";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
@@ -152,7 +154,8 @@ export default function LeituraEntradasScreen() {
     null
   );
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
-  const holdScannerCamera = avulsoModalVisible || photoCaptureActive;
+  const [avulsoSelecionarVisible, setAvulsoSelecionarVisible] = useState(false);
+  const holdScannerCamera = avulsoModalVisible || avulsoSelecionarVisible || photoCaptureActive;
   const [resumoDia, setResumoDia] = useState<EntradaResumoDia>(RESUMO_DIA_VAZIO);
   const [resumoLoading, setResumoLoading] = useState(false);
   const [controleAtivo, setControleAtivo] = useState(
@@ -727,6 +730,18 @@ export default function LeituraEntradasScreen() {
     [appendLeitura, aplicarResumoLocal, loadAguardando, pushFeedback]
   );
 
+  const handleSelecionarAvulso = useCallback(
+    async (item: AvulsoPendenteItem) => {
+      const codigo = String(item.codigo || "").trim();
+      if (!codigo) {
+        throw new Error("Avulso sem código.");
+      }
+      await processar(codigo, "manual");
+      setAvulsoSelecionarVisible(false);
+    },
+    [processar]
+  );
+
   const onBarcode = useCallback(
     (result: BarcodeScanningResult) => {
       if (scanLocked.current) return;
@@ -968,6 +983,16 @@ export default function LeituraEntradasScreen() {
                 <Text style={styles.btnTextPrimary}>Registrar entrada</Text>
               )}
             </TouchableOpacity>
+            {controleAtivo ? (
+              <TouchableOpacity
+                style={[styles.btnAvulsoFooter, { marginTop: 12 }, loading && styles.btnDisabled]}
+                onPress={() => setAvulsoSelecionarVisible(true)}
+                disabled={loading}
+                accessibilityLabel="Selecionar avulso"
+              >
+                <Text style={styles.btnAvulsoFooterText}>Selecionar avulso</Text>
+              </TouchableOpacity>
+            ) : null}
             {podeAvulso ? (
               <TouchableOpacity
                 style={[styles.btnAvulsoFooter, { marginTop: 12 }, loading && styles.btnDisabled]}
@@ -988,7 +1013,13 @@ export default function LeituraEntradasScreen() {
           </View>
         ) : modoLeitorFisico ? (
           <PhysicalScannerInput
-            active={cameraOpen && modoLeitorFisico && !modoManual && !avulsoModalVisible}
+            active={
+              cameraOpen &&
+              modoLeitorFisico &&
+              !modoManual &&
+              !avulsoModalVisible &&
+              !avulsoSelecionarVisible
+            }
             disabled={loading}
             title="Leitor físico de entradas"
             subtitle={`Entradas nesta sessão: ${totalOk}`}
@@ -1006,6 +1037,16 @@ export default function LeituraEntradasScreen() {
             >
               <Text style={styles.btnAvulsoGhostText}>Leituras ({totalOk})</Text>
             </TouchableOpacity>
+            {controleAtivo ? (
+              <TouchableOpacity
+                style={[styles.btnAvulsoFooter, loading && styles.btnDisabled]}
+                onPress={() => setAvulsoSelecionarVisible(true)}
+                disabled={loading}
+                accessibilityLabel="Selecionar avulso"
+              >
+                <Text style={styles.btnAvulsoFooterText}>Selecionar avulso</Text>
+              </TouchableOpacity>
+            ) : null}
             {podeAvulso ? (
               <TouchableOpacity
                 style={[styles.btnAvulsoFooter, loading && styles.btnDisabled]}
@@ -1059,6 +1100,16 @@ export default function LeituraEntradasScreen() {
                 <TouchableOpacity style={styles.btnPrimary} onPress={() => void requestPermission()}>
                   <Text style={styles.btnTextPrimary}>Permitir câmera</Text>
                 </TouchableOpacity>
+                {controleAtivo ? (
+                  <TouchableOpacity
+                    style={[styles.btnAvulsoFooter, { marginTop: 12, alignSelf: "stretch" }]}
+                    onPress={() => setAvulsoSelecionarVisible(true)}
+                    disabled={loading}
+                    accessibilityLabel="Selecionar avulso"
+                  >
+                    <Text style={styles.btnAvulsoFooterText}>Selecionar avulso</Text>
+                  </TouchableOpacity>
+                ) : null}
                 {podeAvulso ? (
                   <TouchableOpacity
                     style={[styles.btnAvulsoFooter, { marginTop: 12, alignSelf: "stretch" }]}
@@ -1171,6 +1222,16 @@ export default function LeituraEntradasScreen() {
                   </TouchableOpacity>
                   {opcoesCameraAbertas ? (
                     <>
+                      {controleAtivo ? (
+                        <TouchableOpacity
+                          style={[styles.btnAvulsoGhost, (loading || cameraBusy) && styles.btnDisabled]}
+                          onPress={() => setAvulsoSelecionarVisible(true)}
+                          disabled={loading || cameraBusy}
+                          accessibilityLabel="Selecionar avulso"
+                        >
+                          <Text style={styles.btnAvulsoGhostText}>Selecionar avulso</Text>
+                        </TouchableOpacity>
+                      ) : null}
                       {podeAvulso ? (
                         <TouchableOpacity
                           style={[styles.btnAvulsoGhost, (loading || cameraBusy) && styles.btnDisabled]}
@@ -1209,6 +1270,12 @@ export default function LeituraEntradasScreen() {
         contextoCampos="ENTRADA_AVULSO"
         onClose={() => setAvulsoModalVisible(false)}
         onConfirm={handleLancarAvulso}
+      />
+      <AvulsoSelecionarModal
+        visible={avulsoSelecionarVisible && controleAtivo}
+        loading={loading}
+        onClose={() => setAvulsoSelecionarVisible(false)}
+        onSelect={handleSelecionarAvulso}
       />
     </View>
   );
