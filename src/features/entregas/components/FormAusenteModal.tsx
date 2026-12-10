@@ -189,7 +189,7 @@ export default function FormAusenteModal({
     void (async () => {
       const draft = await loadDeliveryPhotoDraftRecord("ausente", primaryIdSaida);
       if (cancelled) return;
-      setPhotos((draft?.photoUris || []).map((uri) => ({ uri })));
+      setPhotos((draft?.photoUris || []).slice(0, MAX_PHOTOS).map((uri) => ({ uri })));
       const fields = draft?.kind === "ausente" ? draft.fields : undefined;
       setObservacao(fields?.observacao || "");
       draftMotivoRef.current = fields?.motivoId ?? null;
@@ -357,7 +357,7 @@ export default function FormAusenteModal({
         }
         return;
       }
-      const next = [...photos, { uri: result.photo.uri }];
+      const next = [...photos, { uri: result.photo.uri }].slice(0, MAX_PHOTOS);
       setPhotos(next);
       void trackBaixaFotoStage({
         stage: "form_attached",
@@ -410,7 +410,7 @@ export default function FormAusenteModal({
         }
         return;
       }
-      const next = [...photos, { uri: result.photo.uri }];
+      const next = [...photos, { uri: result.photo.uri }].slice(0, MAX_PHOTOS);
       setPhotos(next);
       void trackBaixaFotoStage({
         stage: "form_attached",

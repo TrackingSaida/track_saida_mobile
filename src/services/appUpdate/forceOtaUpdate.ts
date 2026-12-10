@@ -49,12 +49,31 @@ export async function forceOtaUpdate(): Promise<ForceOtaResult> {
   return { status: "updated" };
 }
 
-export function otaSupportMeta(): { channel: string | null; updateId: string | null } {
+export type OtaSupportMeta = {
+  channel: string | null;
+  updateId: string | null;
+  createdAt: string | null;
+  runtimeVersion: string | null;
+};
+
+export function otaSupportMeta(): OtaSupportMeta {
   if (!Updates.isEnabled) {
-    return { channel: null, updateId: null };
+    return {
+      channel: null,
+      updateId: null,
+      createdAt: null,
+      runtimeVersion: null,
+    };
+  }
+  const createdAtRaw = Updates.createdAt;
+  let createdAt: string | null = null;
+  if (createdAtRaw instanceof Date && !Number.isNaN(createdAtRaw.getTime())) {
+    createdAt = createdAtRaw.toISOString();
   }
   return {
     channel: Updates.channel ?? null,
     updateId: Updates.updateId ?? null,
+    createdAt,
+    runtimeVersion: Updates.runtimeVersion ?? null,
   };
 }

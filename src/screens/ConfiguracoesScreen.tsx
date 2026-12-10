@@ -35,6 +35,7 @@ import {
   resolveSearchCityDefaults,
 } from "../features/entregas/utils/resolveSearchCityDefaults";
 import { getNotifPrefs, patchNotifPrefs, type NotifPrefs } from "../services/push/pushApi";
+import * as Clipboard from "expo-clipboard";
 import * as Updates from "expo-updates";
 import { forceOtaUpdate, otaSupportMeta } from "../services/appUpdate/forceOtaUpdate";
 
@@ -219,6 +220,14 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
         aboutRowLast: { borderBottomWidth: 0 },
         aboutLabel: { fontSize: 13, color: colors.textSecondary, marginBottom: 2 },
         aboutValue: { fontSize: 15, fontWeight: "600", color: colors.text },
+        aboutValueMono: {
+          fontSize: 12,
+          fontWeight: "600",
+          color: colors.text,
+          fontFamily: "monospace",
+          lineHeight: 17,
+        },
+        aboutHint: { fontSize: 12, color: colors.textSecondary, marginTop: 4 },
         cityHelp: {
           fontSize: 13,
           color: colors.textSecondary,
@@ -349,6 +358,32 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
       setSaving(false);
     }
   };
+
+  const handleCopyOtaUpdateId = useCallback(async (updateId: string) => {
+    try {
+      await Clipboard.setStringAsync(updateId);
+      Alert.alert("Copiado", "ID da OTA copiado.");
+    } catch {
+      Alert.alert("Erro", "Não foi possível copiar o ID da OTA.");
+    }
+  }, []);
+
+  const formatOtaCreatedAt = useCallback((iso: string | null): string | null => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    try {
+      return d.toLocaleString("pt-BR", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return iso;
+    }
+  }, []);
 
   const handleBiometricToggle = async (value: boolean) => {
     if (value) {
@@ -590,15 +625,39 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
           </View>
           {(() => {
             const meta = otaSupportMeta();
-            if (!meta.channel && !meta.updateId) return null;
+            if (!meta.channel && !meta.updateId && !meta.runtimeVersion) return null;
+            const createdLabel = formatOtaCreatedAt(meta.createdAt);
+            const channelRuntime = [
+              meta.channel ? `Canal ${meta.channel}` : null,
+              meta.runtimeVersion ? `Runtime ${meta.runtimeVersion}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <View style={styles.aboutRow}>
                 <Text style={styles.aboutLabel}>Atualização OTA</Text>
-                <Text style={styles.aboutValue}>
-                  {[meta.channel ? `Canal ${meta.channel}` : null, meta.updateId ? `ID ${meta.updateId.slice(0, 8)}…` : null]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Text>
+                {channelRuntime ? (
+                  <Text style={styles.aboutValue}>{channelRuntime}</Text>
+                ) : null}
+                {meta.updateId ? (
+                  <TouchableOpacity
+                    onPress={() => void handleCopyOtaUpdateId(meta.updateId!)}
+                    onLongPress={() => void handleCopyOtaUpdateId(meta.updateId!)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Copiar ID da atualização OTA"
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.aboutValueMono} selectable>
+                      {meta.updateId}
+                    </Text>
+                    <Text style={styles.aboutHint}>Toque para copiar o ID</Text>
+                  </TouchableOpacity>
+                ) : null}
+                {createdLabel ? (
+                  <Text style={[styles.aboutHint, { marginTop: 6 }]}>
+                    Aplicada em {createdLabel}
+                  </Text>
+                ) : null}
               </View>
             );
           })()}

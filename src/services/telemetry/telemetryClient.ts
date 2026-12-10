@@ -32,7 +32,7 @@ type BufferedEvent = TelemetryTrackInput &
   Omit<DeviceTelemetryFields, "is_device"> & { event_at: string };
 
 const ALLOWED_SUB_BASES = new Set(
-  String(process.env.EXPO_PUBLIC_TELEMETRY_SUB_BASES || "GG FLEX")
+  String(process.env.EXPO_PUBLIC_TELEMETRY_SUB_BASES || "GG FLEX,JCM EXPRESS,Elaia")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
@@ -195,7 +195,7 @@ function onAppStateChange(state: AppStateStatus): void {
   void flushTelemetry();
 }
 
-/** Inicia flush periódico + device_snapshot (GG FLEX). Idempotente. */
+/** Inicia flush periódico + device_snapshot (GG FLEX / JCM EXPRESS / Elaia). Idempotente. */
 export function startTelemetryClient(): () => void {
   if (started) {
     return () => undefined;

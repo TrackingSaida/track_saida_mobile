@@ -12,8 +12,25 @@ export function friendlyOutboxErrorText(
   if (raw == null || raw === "") return fallback;
 
   if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed) as { code?: string; message?: string };
+        if (parsed?.code === "MAX_FOTOS_EVENTO") {
+          return "Limite de 3 fotos atingido. Toque em Tentar de novo.";
+        }
+        if (typeof parsed?.message === "string" && parsed.message.trim()) {
+          return friendlyOutboxErrorText(parsed.message.trim(), fallback);
+        }
+      } catch {
+        /* segue sanitização normal */
+      }
+    }
     const sanitized = sanitizeTechnicalErrorText(raw);
     if (!sanitized) return fallback;
+    if (/MAX_FOTOS_EVENTO/i.test(sanitized)) {
+      return "Limite de 3 fotos atingido. Toque em Tentar de novo.";
+    }
     if (/timeout|etimedout|econnaborted/i.test(sanitized)) {
       return "Tempo esgotado. Verifique a conexão e tente de novo.";
     }
@@ -96,6 +113,15 @@ export function outboxTelemetryErrorCode(raw: unknown): string {
       : raw instanceof Error
         ? raw.message
         : String(raw ?? "");
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { code?: string };
+      if (parsed?.code === "MAX_FOTOS_EVENTO") return "MAX_FOTOS_EVENTO";
+    } catch {
+      /* segue */
+    }
+  }
   const sanitized = sanitizeTechnicalErrorText(text);
   if (/timeout|etimedout|econnaborted/i.test(sanitized)) return "TIMEOUT";
   if (/^network\s*error$/i.test(text) || sanitized === "Falha de rede") return "NETWORK";
@@ -105,5 +131,8 @@ export function outboxTelemetryErrorCode(raw: unknown): string {
   if (/^401\b|^403\b|não autentic|sem permiss/i.test(sanitized)) return "HTTP_AUTH";
   if (/^409\b|já coletad|já finaliz|conflito/i.test(sanitized)) return "HTTP_409";
   if (/^404\b|not found|não encontr/i.test(sanitized)) return "HTTP_404";
+  if (/MAX_FOTOS_EVENTO/i.test(sanitized) || /MAX_FOTOS_EVENTO/i.test(text)) {
+    return "MAX_FOTOS_EVENTO";
+  }
   return sanitized.replace(/\s+/g, "_").slice(0, 80) || "UNKNOWN";
 }
