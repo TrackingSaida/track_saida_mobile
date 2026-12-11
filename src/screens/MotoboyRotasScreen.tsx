@@ -149,6 +149,14 @@ export default function MotoboyRotasScreen() {
             }
             iconColor={colors.deliveryAccent}
             iconSoftBg={colors.deliveryAccentSoft}
+          />
+          <PressableMenuRow
+            icon="swap-horizontal-outline"
+            title="Mudanças na carga"
+            subtitle="Quem adicionou ou recebeu seus pedidos"
+            onPress={() => navigation.navigate("RotaCargaHistorico")}
+            iconColor={colors.deliveryAccent}
+            iconSoftBg={colors.deliveryAccentSoft}
             isLast={!data.roteirizacaoHabilitada}
           />
           {data.roteirizacaoHabilitada ? (

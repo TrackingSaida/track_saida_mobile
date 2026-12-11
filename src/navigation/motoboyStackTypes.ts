@@ -80,6 +80,7 @@ export type MotoboyRootStackParamList = {
     mensagem?: string;
     prioridade?: string;
   };
+  RotaCargaHistorico: undefined;
 };
 
 /** Contrato das telas profundas do motoboy (compatível com imports existentes). */

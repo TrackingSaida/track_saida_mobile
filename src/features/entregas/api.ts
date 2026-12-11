@@ -960,3 +960,31 @@ export async function putRotasOrdem(
   const { data } = await client.put<RotasOrdemResponse>(`/mobile/rotas/${rotaId}/ordem`, { ordem });
   return data;
 }
+
+export type RotaCargaEvento = {
+  id: number;
+  id_saida?: number | null;
+  codigo?: string | null;
+  sentido: "entrou" | "saiu" | string;
+  peer_nome?: string | null;
+  ator_nome?: string | null;
+  criado_em?: string | null;
+};
+
+export type RotaCargaEventosResponse = {
+  data_ref: string;
+  itens: RotaCargaEvento[];
+};
+
+/** Pedidos que entraram ou saíram da carga após o início da entrega (dia operacional). */
+export async function getRotaCargaEventos(dataRef?: string): Promise<RotaCargaEventosResponse> {
+  const params: Record<string, string | number> = { limit: 100 };
+  if (dataRef) params.data = dataRef;
+  const { data } = await client.get<RotaCargaEventosResponse>("/mobile/rota-carga-eventos", {
+    params,
+  });
+  return {
+    data_ref: data?.data_ref || dataRef || "",
+    itens: Array.isArray(data?.itens) ? data.itens : [],
+  };
+}

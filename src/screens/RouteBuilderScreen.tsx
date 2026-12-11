@@ -1670,6 +1670,18 @@ export default function RouteBuilderScreen({ navigation, route }: Props) {
             {selectedPackageCount !== 1 ? "s" : ""}
           </Text>
         )}
+        {isRouteActive && !listModeOpen ? (
+          <TouchableOpacity
+            onPress={() => navigation.navigate("RotaCargaHistorico")}
+            accessibilityRole="button"
+            accessibilityLabel="Mudanças na carga"
+            style={{ marginTop: 4, marginBottom: 2 }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: "700", color: colors.primary }}>
+              Ver mudanças na carga
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         {ordered.length > 0 && showPlanningDetails && (
           <>
             <RouteReadySummaryCard
