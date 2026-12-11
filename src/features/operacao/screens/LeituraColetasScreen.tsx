@@ -65,6 +65,7 @@ import {
   enqueueColetaFinalizar,
   enqueueColetaLeitura,
   enqueueColetaQuantidades,
+  unbumpTotais,
 } from "../../../services/outbox/coletaOutboxService";
 import {
   emptyBaseLocalState,
@@ -220,6 +221,8 @@ export default function LeituraColetasScreen() {
   });
   const [codigoInput, setCodigoInput] = useState("");
   const [totaisColeta, setTotaisColeta] = useState<TotaisColetaBase>(TOTAIS_VAZIOS);
+  /** Contador só desta sessão de leitura (câmera / leitor físico). */
+  const [totaisSessao, setTotaisSessao] = useState<TotaisColetaBase>(TOTAIS_VAZIOS);
   const [ultimaLeitura, setUltimaLeitura] = useState<UltimaLeituraLocal | null>(null);
   const [codigosSessao, setCodigosSessao] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
@@ -988,6 +991,8 @@ export default function LeituraColetasScreen() {
   situacaoSelecionadaRef.current = situacaoSelecionada;
   const baseSelecionadaRef = React.useRef(baseSelecionada);
   baseSelecionadaRef.current = baseSelecionada;
+  /** Espelho de totaisLocais para calcular delta em rollback/descarte do outbox. */
+  const lastTotaisLocaisRef = useRef<TotaisColetaBase | null>(null);
 
   const podeVoltarPendente = useMemo(() => {
     if (!situacaoSelecionada?.participando || currentUserId == null || !situacaoSelecionada.id_execucao) {
@@ -1011,8 +1016,10 @@ export default function LeituraColetasScreen() {
   const limparSelecaoLocal = useCallback(() => {
     // Zera o ref na hora para o cleanup do blur não reenviar DELETE.
     situacaoSelecionadaRef.current = null;
+    lastTotaisLocaisRef.current = null;
     setBase("");
     setTotaisColeta(TOTAIS_VAZIOS);
+    setTotaisSessao(TOTAIS_VAZIOS);
     setUltimaLeitura(null);
     setCodigosSessao(new Set());
     fecharModosLeitura();
@@ -1232,40 +1239,81 @@ export default function LeituraColetasScreen() {
     });
   }, []);
 
+  const maxTotaisColeta = useCallback(
+    (...fontes: Array<Partial<TotaisColetaBase> | null | undefined>): TotaisColetaBase => {
+      const shopee = Math.max(0, ...fontes.map((f) => Number(f?.shopee) || 0));
+      const mercado_livre = Math.max(0, ...fontes.map((f) => Number(f?.mercado_livre) || 0));
+      const avulso = Math.max(0, ...fontes.map((f) => Number(f?.avulso) || 0));
+      return {
+        shopee,
+        mercado_livre,
+        avulso,
+        total: shopee + mercado_livre + avulso,
+      };
+    },
+    []
+  );
+
+  const incrementarServicoTotais = useCallback((prev: TotaisColetaBase, servico: ServicoColeta) => {
+    const next = {
+      total: (Number(prev.total) || 0) + 1,
+      shopee: Number(prev.shopee) || 0,
+      mercado_livre: Number(prev.mercado_livre) || 0,
+      avulso: Number(prev.avulso) || 0,
+    };
+    if (servico === "Shopee") next.shopee += 1;
+    else if (servico === "Mercado Livre") next.mercado_livre += 1;
+    else next.avulso += 1;
+    return next;
+  }, []);
+
   const carregarResumoBase = useCallback(
-    async (baseId: number) => {
+    async (baseId: number, opts?: { seedDia?: TotaisColetaBase | null }) => {
       setResumoLoading(true);
       try {
         const local =
           useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
             ?.totaisLocais;
-        // Offline / resumo remoto: não apagar contador otimista (outbox ainda pendente).
+        const situacao =
+          situacaoPorBaseId[baseId] ||
+          Object.values(situacaoPorNome).find((s) => s.base_id === baseId);
+        const baselineSituacao =
+          situacao != null
+            ? {
+                total: Number(situacao.total) || 0,
+                shopee: Number(situacao.shopee) || 0,
+                mercado_livre: Number(situacao.mercado_livre) || 0,
+                avulso: Number(situacao.avulso) || 0,
+              }
+            : null;
+        // seedDia evita misturar totais da base anterior no mesmo tick do setState.
+        const baseUi = opts?.seedDia;
+        // Offline: nunca substituir o total do dia pelos totais só da sessão/outbox.
         if (!(await isOnline())) {
-          if (local && (Number(local.total) || 0) > 0) {
-            aplicarTotais(local);
-          }
+          if (baseSelecionadaRef.current?.id_base !== baseId) return;
+          setTotaisColeta((atual) =>
+            maxTotaisColeta(baseUi ?? atual, local, baselineSituacao)
+          );
           return;
         }
         const resumo = await consultarResumoBaseColeta(baseId, dataOperacao);
-        const shopee = Math.max(Number(resumo.shopee) || 0, Number(local?.shopee) || 0);
-        const mercado_livre = Math.max(
-          Number(resumo.mercado_livre) || 0,
-          Number(local?.mercado_livre) || 0
+        if (baseSelecionadaRef.current?.id_base !== baseId) return;
+        // Online: servidor + outbox local. Sem `atual` — evita travar o card após remoção.
+        setTotaisColeta(
+          maxTotaisColeta(baseUi, local, baselineSituacao, {
+            total: Number(resumo.total) || 0,
+            shopee: Number(resumo.shopee) || 0,
+            mercado_livre: Number(resumo.mercado_livre) || 0,
+            avulso: Number(resumo.avulso) || 0,
+          })
         );
-        const avulso = Math.max(Number(resumo.avulso) || 0, Number(local?.avulso) || 0);
-        aplicarTotais({
-          shopee,
-          mercado_livre,
-          avulso,
-          total: shopee + mercado_livre + avulso,
-        });
       } catch {
         // Mantém totais atuais; situação completa ainda pode preencher badge
       } finally {
         setResumoLoading(false);
       }
     },
-    [aplicarTotais, dataOperacao]
+    [dataOperacao, maxTotaisColeta, situacaoPorBaseId, situacaoPorNome]
   );
 
   React.useEffect(() => {
@@ -1288,7 +1336,37 @@ export default function LeituraColetasScreen() {
     if (!baseId || transferLastTotaisBaseId !== baseId) return;
     const local =
       useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]?.totaisLocais;
-    if (local) aplicarTotais(local);
+    if (local) {
+      const normalizado: TotaisColetaBase = {
+        shopee: Number(local.shopee) || 0,
+        mercado_livre: Number(local.mercado_livre) || 0,
+        avulso: Number(local.avulso) || 0,
+        total:
+          (Number(local.shopee) || 0) +
+          (Number(local.mercado_livre) || 0) +
+          (Number(local.avulso) || 0),
+      };
+      const prev = lastTotaisLocaisRef.current;
+      lastTotaisLocaisRef.current = normalizado;
+      if (prev) {
+        const dShopee = normalizado.shopee - (Number(prev.shopee) || 0);
+        const dMl = normalizado.mercado_livre - (Number(prev.mercado_livre) || 0);
+        const dAvulso = normalizado.avulso - (Number(prev.avulso) || 0);
+        if (dShopee || dMl || dAvulso) {
+          const aplicarDelta = (atual: TotaisColetaBase): TotaisColetaBase => {
+            const shopee = Math.max(0, (Number(atual.shopee) || 0) + dShopee);
+            const mercado_livre = Math.max(0, (Number(atual.mercado_livre) || 0) + dMl);
+            const avulso = Math.max(0, (Number(atual.avulso) || 0) + dAvulso);
+            return { shopee, mercado_livre, avulso, total: shopee + mercado_livre + avulso };
+          };
+          // Rollback/descarte: ajusta sessão e dia pela mesma delta do outbox.
+          setTotaisSessao(aplicarDelta);
+          setTotaisColeta(aplicarDelta);
+        }
+      } else {
+        setTotaisColeta((atual) => maxTotaisColeta(atual, normalizado));
+      }
+    }
     const feedback = useColetaTransferPendingStore.getState().consumeFeedback();
     if (feedback && feedback.baseId === baseId) {
       pushFeedback(
@@ -1298,8 +1376,8 @@ export default function LeituraColetasScreen() {
       );
     }
   }, [
-    aplicarTotais,
     baseSelecionada?.id_base,
+    maxTotaisColeta,
     pushFeedback,
     transferLastTotaisBaseId,
     transferTotaisEpoch,
@@ -1342,25 +1420,27 @@ export default function LeituraColetasScreen() {
         });
         await useColetaTransferPendingStore.getState().remove(pendencia.actionId);
         const totaisDest = result.totais_destino as TotaisColetaBase;
-        if (totaisDest && typeof totaisDest === "object") {
-          const shopee = Number(totaisDest.shopee) || 0;
-          const mercado_livre = Number(totaisDest.mercado_livre) || 0;
-          const avulso = Number(totaisDest.avulso) || 0;
-          const patched = {
-            shopee,
-            mercado_livre,
-            avulso,
-            total: shopee + mercado_livre + avulso,
-          };
-          await useColetaDaySnapshotStore.getState().patchEstadoBase(pendencia.baseDestinoId, {
-            totaisLocais: patched,
-            finalizadaLocal: false,
-          });
-          if (baseSelecionada?.id_base === pendencia.baseDestinoId) {
-            aplicarTotais(patched);
+        await useColetaDaySnapshotStore.getState().patchEstadoBase(pendencia.baseDestinoId, {
+          finalizadaLocal: false,
+        });
+        if (baseSelecionada?.id_base === pendencia.baseDestinoId) {
+          if (totaisDest && typeof totaisDest === "object") {
+            aplicarTotais({
+              shopee: Number(totaisDest.shopee) || 0,
+              mercado_livre: Number(totaisDest.mercado_livre) || 0,
+              avulso: Number(totaisDest.avulso) || 0,
+              total:
+                (Number(totaisDest.total) || 0) ||
+                (Number(totaisDest.shopee) || 0) +
+                  (Number(totaisDest.mercado_livre) || 0) +
+                  (Number(totaisDest.avulso) || 0),
+            });
+          } else {
+            void carregarResumoBase(pendencia.baseDestinoId);
           }
-        } else if (baseSelecionada?.id_base === pendencia.baseDestinoId) {
-          void carregarResumoBase(pendencia.baseDestinoId);
+          setTotaisSessao((prev) =>
+            incrementarServicoTotais(prev, (pendencia.servico as ServicoColeta) || "Avulso")
+          );
         }
         playSound("success");
         pushFeedback(
@@ -1378,7 +1458,13 @@ export default function LeituraColetasScreen() {
         setLoading(false);
       }
     },
-    [aplicarTotais, baseSelecionada?.id_base, carregarResumoBase, pushFeedback]
+    [
+      aplicarTotais,
+      baseSelecionada?.id_base,
+      carregarResumoBase,
+      incrementarServicoTotais,
+      pushFeedback,
+    ]
   );
 
   const oferecerPendenciasTransferenciaRef = useRef<() => void>(() => {});
@@ -1433,6 +1519,8 @@ export default function LeituraColetasScreen() {
                   shopee: number;
                   mercado_livre: number;
                   avulso: number;
+                  servicoRemovido?: string;
+                  codigoRemovido?: string;
                 };
               }
             | undefined)
@@ -1441,16 +1529,45 @@ export default function LeituraColetasScreen() {
     if (!totais) return;
     aplicarTotais(totais);
     const baseId = baseSelecionadaRef.current?.id_base;
-    if (baseId != null) {
-      // Alinha snapshot local para o focus/carregarResumoBase não reinflar via Math.max.
-      void useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
-        totaisLocais: {
-          total: Number(totais.total) || 0,
-          shopee: Number(totais.shopee) || 0,
-          mercado_livre: Number(totais.mercado_livre) || 0,
-          avulso: Number(totais.avulso) || 0,
-        },
+    const servicoRemovido = String(totais.servicoRemovido || "").trim();
+    const codigoRemovido = String(totais.codigoRemovido || "")
+      .trim()
+      .toUpperCase();
+    if (servicoRemovido) {
+      setTotaisSessao((prev) => unbumpTotais(prev, servicoRemovido));
+    }
+    if (codigoRemovido) {
+      setCodigosSessao((prev) => {
+        if (!prev.has(codigoRemovido)) return prev;
+        const next = new Set(prev);
+        next.delete(codigoRemovido);
+        return next;
       });
+    }
+    if (baseId != null) {
+      // Cap totaisLocais ao dia (evita Math.max reinflar) sem transformar sessão em dia.
+      const local =
+        useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
+          ?.totaisLocais;
+      const nextLocal = servicoRemovido
+        ? unbumpTotais(local || TOTAIS_VAZIOS, servicoRemovido)
+        : {
+            shopee: Math.min(Number(local?.shopee) || 0, Number(totais.shopee) || 0),
+            mercado_livre: Math.min(
+              Number(local?.mercado_livre) || 0,
+              Number(totais.mercado_livre) || 0
+            ),
+            avulso: Math.min(Number(local?.avulso) || 0, Number(totais.avulso) || 0),
+            total: 0,
+          };
+      if (!servicoRemovido) {
+        nextLocal.total =
+          nextLocal.shopee + nextLocal.mercado_livre + nextLocal.avulso;
+      }
+      void useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+        totaisLocais: nextLocal,
+      });
+      lastTotaisLocaisRef.current = nextLocal;
     }
     navigation.setParams({ totaisRefresh: undefined } as never);
   }, [aplicarTotais, navigation, route]);
@@ -1642,6 +1759,17 @@ export default function LeituraColetasScreen() {
         return;
       }
 
+      const diaFromSituacao =
+        situacaoAtual != null
+          ? {
+              total: Number(situacaoAtual.total) || 0,
+              shopee: Number(situacaoAtual.shopee) || 0,
+              mercado_livre: Number(situacaoAtual.mercado_livre) || 0,
+              avulso: Number(situacaoAtual.avulso) || 0,
+            }
+          : null;
+      const totaisLocais = localEstado?.totaisLocais;
+
       if (opts?.acrescentarConfirmado) {
         await useColetaDaySnapshotStore.getState().patchEstadoBase(item.id_base, {
           ...(localEstado || emptyBaseLocalState()),
@@ -1652,21 +1780,28 @@ export default function LeituraColetasScreen() {
         setManualAcrescentar(true);
         setUltimaLeitura(null);
         setCodigosSessao(new Set());
-        setTotaisColeta(TOTAIS_VAZIOS);
+        // Câmera zera; o card do dia usa situação/resumo (não totaisLocais da sessão).
+        setTotaisSessao(TOTAIS_VAZIOS);
+        lastTotaisLocaisRef.current = TOTAIS_VAZIOS;
+        const seedDia = maxTotaisColeta(diaFromSituacao);
+        setTotaisColeta(seedDia);
+        setBase(item.base);
+        setModalBaseVisible(false);
+        void carregarResumoBase(item.id_base, { seedDia });
       } else {
         setManualAcrescentar(false);
         setUltimaLeitura(null);
         setCodigosSessao(new Set());
-        const totaisLocais = localEstado?.totaisLocais;
-        setTotaisColeta(
-          totaisLocais && totaisLocais.total > 0 ? { ...totaisLocais } : TOTAIS_VAZIOS
-        );
-      }
-
-      setBase(item.base);
-      setModalBaseVisible(false);
-      if (await isOnline()) {
-        void carregarResumoBase(item.id_base);
+        // "Nesta leitura" recomeça ao selecionar; totaisLocais só alimenta o dia/outbox.
+        setTotaisSessao(TOTAIS_VAZIOS);
+        lastTotaisLocaisRef.current =
+          totaisLocais && totaisLocais.total > 0 ? { ...totaisLocais } : TOTAIS_VAZIOS;
+        // Dia = max(situação, outbox); nunca só a sessão.
+        const seedDia = maxTotaisColeta(diaFromSituacao, totaisLocais);
+        setTotaisColeta(seedDia);
+        setBase(item.base);
+        setModalBaseVisible(false);
+        void carregarResumoBase(item.id_base, { seedDia });
       }
 
       // Acréscimo em base já coletada/finalizada: não chama iniciar (API 409).
@@ -1780,6 +1915,7 @@ export default function LeituraColetasScreen() {
       isRetroativo,
       liberarParticipacaoVaziaAtual,
       limparSelecaoLocal,
+      maxTotaisColeta,
       situacaoPorBaseId,
       situacaoPorNome,
     ]
@@ -1856,6 +1992,7 @@ export default function LeituraColetasScreen() {
   const hideStaffBadges = isStaffOperacaoRole(currentUser?.role);
 
   const resumo = totaisColeta;
+  const resumoSessao = totaisSessao;
   const codigosLidosSessao = codigosSessao;
   const coletaJaFinalizada =
     situacaoSelecionada?.status === "coletado" || situacaoSelecionada?.status === "sem_volume";
@@ -2593,13 +2730,24 @@ export default function LeituraColetasScreen() {
               : {}),
           },
         });
-        setUltimaLeitura({ codigo: codigoNorm, servico, status: "enviado" });
-        // enqueueColetaLeitura já bumpa totaisLocais — evita contagem duplicada na UI.
-        const locais =
-          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]?.totaisLocais;
-        if (locais) {
-          aplicarTotais(locais);
+        const locaisApos =
+          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
+            ?.totaisLocais;
+        if (locaisApos) {
+          lastTotaisLocaisRef.current = {
+            shopee: Number(locaisApos.shopee) || 0,
+            mercado_livre: Number(locaisApos.mercado_livre) || 0,
+            avulso: Number(locaisApos.avulso) || 0,
+            total:
+              (Number(locaisApos.shopee) || 0) +
+              (Number(locaisApos.mercado_livre) || 0) +
+              (Number(locaisApos.avulso) || 0),
+          };
         }
+        setUltimaLeitura({ codigo: codigoNorm, servico, status: "enviado" });
+        // enqueueColetaLeitura já bumpa totaisLocais. Card do dia e sessão sobem no bip.
+        setTotaisSessao((prev) => incrementarServicoTotais(prev, servico));
+        setTotaisColeta((prev) => incrementarServicoTotais(prev, servico));
         playSound("success");
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         pushFeedback("sucesso", "Coleta registrada. Será enviada ao sincronizar.", codigoNorm);
@@ -2623,7 +2771,6 @@ export default function LeituraColetasScreen() {
       }
     },
     [
-      aplicarTotais,
       base,
       baseSelecionada?.id_base,
       codigosLidosSessao,
@@ -2632,6 +2779,7 @@ export default function LeituraColetasScreen() {
       entidadeLabelLower,
       entidadeArticle,
       ignorarColeta,
+      incrementarServicoTotais,
       ownerTipoBase,
       pedirAcrescentarSeNecessario,
       podeLerColeta,
@@ -2678,12 +2826,32 @@ export default function LeituraColetasScreen() {
             fotoObrigatoria: effectiveAvulsoExigeFoto(currentUser),
             campos: payload.campos,
           });
-          const local = useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[
-            baseSelecionada.id_base
-          ];
-          if (local?.totaisLocais) {
-            aplicarTotais(local.totaisLocais);
+          const qtd = Math.max(1, Number(payload.quantidade) || 1);
+          const locaisApos =
+            useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[
+              baseSelecionada.id_base
+            ]?.totaisLocais;
+          if (locaisApos) {
+            lastTotaisLocaisRef.current = {
+              shopee: Number(locaisApos.shopee) || 0,
+              mercado_livre: Number(locaisApos.mercado_livre) || 0,
+              avulso: Number(locaisApos.avulso) || 0,
+              total:
+                (Number(locaisApos.shopee) || 0) +
+                (Number(locaisApos.mercado_livre) || 0) +
+                (Number(locaisApos.avulso) || 0),
+            };
           }
+          setTotaisSessao((prev) => {
+            let next = prev;
+            for (let i = 0; i < qtd; i += 1) next = incrementarServicoTotais(next, "Avulso");
+            return next;
+          });
+          setTotaisColeta((prev) => {
+            let next = prev;
+            for (let i = 0; i < qtd; i += 1) next = incrementarServicoTotais(next, "Avulso");
+            return next;
+          });
           setUltimaLeitura({
             codigo: payload.identificacao?.trim() || "Avulso",
             servico: "Avulso",
@@ -2721,10 +2889,22 @@ export default function LeituraColetasScreen() {
             return next;
           });
         }
+        const qtdOnline = Math.max(1, Number(payload.quantidade) || result.codigos.length || 1);
+        setTotaisSessao((prev) => {
+          let next = prev;
+          for (let i = 0; i < qtdOnline; i += 1) next = incrementarServicoTotais(next, "Avulso");
+          return next;
+        });
         if (result.totais) {
           aplicarTotais(result.totais);
         } else if (baseSelecionada?.id_base) {
           void carregarResumoBase(baseSelecionada.id_base);
+        } else {
+          setTotaisColeta((prev) => {
+            let next = prev;
+            for (let i = 0; i < qtdOnline; i += 1) next = incrementarServicoTotais(next, "Avulso");
+            return next;
+          });
         }
         setAvulsoModalVisible(false);
         playSound("success");
@@ -2744,6 +2924,7 @@ export default function LeituraColetasScreen() {
       aplicarTotais,
       base,
       baseSelecionada?.id_base,
+      incrementarServicoTotais,
       carregarResumoBase,
       currentUser,
       dataOperacao,
@@ -2843,7 +3024,7 @@ export default function LeituraColetasScreen() {
         setModalRetroativoVisible(false);
         setUltimaLeitura(null);
         setCodigosSessao(new Set());
-        setTotaisColeta(TOTAIS_VAZIOS);
+        setTotaisSessao(TOTAIS_VAZIOS);
         setBase(item.base);
         try {
           await iniciarColetaOperacional(item.id_base, {
@@ -3286,14 +3467,14 @@ export default function LeituraColetasScreen() {
 
       <View style={styles.resumoCard}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <Text style={styles.sessaoTitulo}>Coleta atual</Text>
+          <Text style={styles.sessaoTitulo}>Resumo do dia</Text>
           {resumoLoading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
         </View>
         <Text style={styles.totalGigante}>{resumo.total}</Text>
         <Text style={styles.totalLegenda}>
           {isRetroativo
             ? `Pacotes em ${formatarDataBr(dataOperacao)}`
-            : "Pacotes registrados na coleta atual"}
+            : "Total coletado nesta base + o que acabou de ser lido"}
         </Text>
         <View style={styles.resumoRow}>
           <ServicoCanalBadge
@@ -3404,7 +3585,7 @@ export default function LeituraColetasScreen() {
             active={cameraAtiva && modoLeitorFisico && !modoManual && !holdScannerCamera}
             disabled={loading}
             title="Leitor físico de coletas"
-            subtitle={`Base ${base.trim()} · Total nesta sessão: ${resumo.total}`}
+            subtitle={`Base ${base.trim()} · Nesta leitura: ${resumoSessao.total}`}
             onClose={handleVoltarComPendencia}
             onScan={(codigo) => processarLeitura(codigo, "leitor")}
           >
@@ -3414,7 +3595,7 @@ export default function LeituraColetasScreen() {
               onPress={abrirLeituras}
               disabled={loading}
             >
-              <Text style={styles.btnTextOutline}>Leituras ({resumo.total})</Text>
+              <Text style={styles.btnTextOutline}>Leituras ({resumoSessao.total})</Text>
             </TouchableOpacity>
             {podeManual ? (
               <TouchableOpacity
@@ -3440,7 +3621,7 @@ export default function LeituraColetasScreen() {
                 <Text style={styles.cameraMetaLine} numberOfLines={1}>
                   {base.trim() || "Coleta"}
                 </Text>
-                <Text style={styles.cameraMetaMuted}>Lidos: {resumo.total}</Text>
+                <Text style={styles.cameraMetaMuted}>Lidos: {resumoSessao.total}</Text>
               </View>
             </View>
           </View>
@@ -3506,17 +3687,17 @@ export default function LeituraColetasScreen() {
               <View style={styles.cameraFooter}>
                 <View style={styles.cameraContadorRow} pointerEvents="none">
                   <View style={[styles.cameraContadorBadge, styles.badgeShopeeCam]}>
-                    <Text style={styles.cameraContadorNum}>{resumo.shopee}</Text>
+                    <Text style={styles.cameraContadorNum}>{resumoSessao.shopee}</Text>
                     <Text style={styles.cameraContadorLabel}>Shopee</Text>
                   </View>
                   <View style={[styles.cameraContadorBadge, styles.badgeMlCam]}>
                     <Text style={[styles.cameraContadorNum, styles.badgeMlCamText]}>
-                      {resumo.mercado_livre}
+                      {resumoSessao.mercado_livre}
                     </Text>
                     <Text style={[styles.cameraContadorLabel, styles.badgeMlCamText]}>ML</Text>
                   </View>
                   <View style={[styles.cameraContadorBadge, styles.badgeAvulsoCam]}>
-                    <Text style={styles.cameraContadorNum}>{resumo.avulso}</Text>
+                    <Text style={styles.cameraContadorNum}>{resumoSessao.avulso}</Text>
                     <Text style={styles.cameraContadorLabel}>Avulso</Text>
                   </View>
                 </View>
@@ -3568,10 +3749,10 @@ export default function LeituraColetasScreen() {
                   style={styles.btnAvulsoGhost}
                   onPress={abrirLeituras}
                   disabled={loading}
-                  accessibilityLabel={`Leituras ${resumo.total}`}
+                  accessibilityLabel={`Leituras ${resumoSessao.total}`}
                 >
                   <Text style={styles.btnAvulsoGhostText}>
-                    Leituras ({resumo.total})
+                    Leituras ({resumoSessao.total})
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity

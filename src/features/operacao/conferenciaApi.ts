@@ -167,6 +167,11 @@ export interface SessaoAbertaStaff {
   sessao_total: number;
   versao?: number | null;
   saida_ids: number[];
+  /** Totais operacionais do motoboy no dia (sessões aberta + finalizadas). */
+  total_dia?: number;
+  shopee_dia?: number;
+  ml_dia?: number;
+  avulso_dia?: number;
 }
 
 export async function recuperarSessaoAbertaStaff(motoboyId: number): Promise<SessaoAbertaStaff> {

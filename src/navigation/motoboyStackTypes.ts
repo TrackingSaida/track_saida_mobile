@@ -49,6 +49,8 @@ export type MotoboyRootStackParamList = {
           shopee: number;
           mercado_livre: number;
           avulso: number;
+          servicoRemovido?: string;
+          codigoRemovido?: string;
         };
       }
     | undefined;
