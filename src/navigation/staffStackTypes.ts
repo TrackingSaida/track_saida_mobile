@@ -41,6 +41,7 @@ export type AcompanharRegiaoDiaParams = {
 export type InicioStackParamList = {
   StaffInicio: undefined;
   PedidosRecusados: undefined;
+  DevolverPacotes: undefined;
   ConsultaCodigos:
     | {
         status?: string;

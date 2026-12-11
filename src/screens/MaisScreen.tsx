@@ -22,7 +22,6 @@ import { useThemeColors } from "../theme/colors";
 import { useProfileTheme } from "../theme/profileTheme";
 import { space } from "../theme/spacing";
 import CompactStaffHeader from "../components/ui/CompactStaffHeader";
-import { decodeJwtPayload } from "../utils/jwt";
 import {
   effectivePodeLerColeta,
   effectivePodeRealizarEntrada,
@@ -66,7 +65,6 @@ export default function MaisScreen({ navigation, onLogout }: Props) {
   const colors = useThemeColors();
   const profile = useProfileTheme();
   const currentUser = useAuthStore((s) => s.currentUser);
-  const token = useAuthStore((s) => s.token);
   const pendingSyncCount = useOutboxStore((s) => s.pendingCount);
   const transferPendingCount = useColetaTransferPendingStore((s) => s.items.length);
   const hydrateTransfer = useColetaTransferPendingStore((s) => s.hydrate);
@@ -150,10 +148,8 @@ export default function MaisScreen({ navigation, onLogout }: Props) {
   const role = currentUser?.role as number | undefined;
   const labelPerfil = staffRoleLabel(role);
   const showMotoboyMenu = isMotoboyRole(role);
-  const claims = token ? decodeJwtPayload(token) : {};
   const mostrarColeta = showMotoboyMenu && effectivePodeLerColeta(currentUser);
   const mostrarEntrada = showMotoboyMenu && effectivePodeRealizarEntrada(currentUser);
-  const mostrarDevolver = showMotoboyMenu && claims.devolucao_sub_base_habilitada === true;
   const mostrarEnviarAviso = !showMotoboyMenu && isAdminRole(role);
   const unreadAvisos = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnreadAvisos = useAvisosUnreadStore((s) => s.refresh);
@@ -331,15 +327,6 @@ export default function MaisScreen({ navigation, onLogout }: Props) {
                 title="Registrar entrada"
                 subtitle="Entrada na base"
                 onPress={() => navigation.navigate("LeituraEntradas")}
-                iconColor={profile.accent}
-                iconSoftBg={profile.accentSoft}
-              />
-            ) : null}
-            {mostrarDevolver ? (
-              <PressableMenuRow
-                icon="return-down-back-outline"
-                title="Devolver pacotes"
-                onPress={() => navigation.navigate("DevolverPacotes")}
                 iconColor={profile.accent}
                 iconSoftBg={profile.accentSoft}
               />

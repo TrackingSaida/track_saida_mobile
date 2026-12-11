@@ -20,6 +20,7 @@ import {
   iconEventoHistorico,
   isEventoAusencia,
   isEventoCancelamento,
+  isEventoDevolucao,
   isEventoEntrega,
   labelEventoHistorico,
 } from "../utils/operacaoHistoricoUtils";
@@ -69,6 +70,10 @@ export default function ConsultaPacoteHistoricoTimeline({
   );
   const lastAusenciaIndex = useMemo(
     () => findLastHistoricoIndexByKeys(historico, isEventoAusencia),
+    [historico]
+  );
+  const lastDevolucaoIndex = useMemo(
+    () => findLastHistoricoIndexByKeys(historico, isEventoDevolucao),
     [historico]
   );
 
@@ -180,11 +185,16 @@ export default function ConsultaPacoteHistoricoTimeline({
           const showEntregaExtras = isEventoEntrega(item.evento) && index === lastEntregaIndex;
           const showAusenciaExtras = isEventoAusencia(item.evento) && index === lastAusenciaIndex;
           const showCancelExtras = isEventoCancelamento(item.evento);
+          const showDevolucaoExtras =
+            isEventoDevolucao(item.evento) && index === lastDevolucaoIndex;
+          const recebidoPorEvento = String(item.recebido_por ?? "").trim();
+          const obsDevolucao = String(item.observacao_ocorrencia ?? "").trim();
           const showComprovante =
             comprovanteUris.length > 0 &&
             !comprovanteLoading &&
             ((isEventoEntrega(item.evento) && index === lastEntregaIndex) ||
-              (isEventoAusencia(item.evento) && index === lastAusenciaIndex));
+              (isEventoAusencia(item.evento) && index === lastAusenciaIndex) ||
+              (isEventoDevolucao(item.evento) && index === lastDevolucaoIndex));
 
           return (
             <View key={key} style={styles.step}>
@@ -219,6 +229,23 @@ export default function ConsultaPacoteHistoricoTimeline({
                       {showCancelExtras ? "Motivo:" : "Justificativa:"}
                     </Text>
                     <Text style={styles.extraValue}>{justificativa}</Text>
+                  </View>
+                ) : null}
+
+                {showDevolucaoExtras && (recebidoPorEvento || obsDevolucao) ? (
+                  <View style={styles.extraBlock}>
+                    {recebidoPorEvento ? (
+                      <Text style={styles.extraValue}>
+                        <Text style={styles.extraLabel}>Recebido por: </Text>
+                        {recebidoPorEvento}
+                      </Text>
+                    ) : null}
+                    {obsDevolucao ? (
+                      <>
+                        <Text style={styles.extraLabel}>Observação:</Text>
+                        <Text style={styles.extraValue}>{obsDevolucao}</Text>
+                      </>
+                    ) : null}
                   </View>
                 ) : null}
 

@@ -13,12 +13,13 @@ import { useThemeColors } from "../../../theme/colors";
 import { space, radius } from "../../../theme/spacing";
 import { type as typo } from "../../../theme/typography";
 
-export type ScanSheetAction = "insert" | "deliver" | "coleta" | "entrada";
+export type ScanSheetAction = "insert" | "deliver" | "coleta" | "entrada" | "devolver";
 
 type Props = {
   visible: boolean;
   showColeta: boolean;
   showEntrada?: boolean;
+  showDevolver?: boolean;
   onClose: () => void;
   onSelect: (action: ScanSheetAction) => void;
 };
@@ -27,6 +28,7 @@ export default function ScanActionSheet({
   visible,
   showColeta,
   showEntrada = false,
+  showDevolver = false,
   onClose,
   onSelect,
 }: Props) {
@@ -95,8 +97,10 @@ export default function ScanActionSheet({
     [colors]
   );
 
-  const deliverIsLast = !showColeta && !showEntrada;
-  const coletaIsLast = showColeta && !showEntrada;
+  const hasAfterDeliver = showColeta || showEntrada || showDevolver;
+  const deliverIsLast = !hasAfterDeliver;
+  const coletaIsLast = showColeta && !showEntrada && !showDevolver;
+  const entradaIsLast = showEntrada && !showDevolver;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -151,7 +155,7 @@ export default function ScanActionSheet({
 
           {showEntrada ? (
             <TouchableOpacity
-              style={[styles.action, styles.actionLast]}
+              style={[styles.action, entradaIsLast ? styles.actionLast : undefined]}
               onPress={() => onSelect("entrada")}
               accessibilityRole="button"
               accessibilityLabel="Registrar entrada"
@@ -160,6 +164,21 @@ export default function ScanActionSheet({
               <View style={styles.actionTextWrap}>
                 <Text style={styles.actionTitle}>Registrar entrada</Text>
                 <Text style={styles.actionDesc}>Pacotes que chegaram na base</Text>
+              </View>
+            </TouchableOpacity>
+          ) : null}
+
+          {showDevolver ? (
+            <TouchableOpacity
+              style={[styles.action, styles.actionLast]}
+              onPress={() => onSelect("devolver")}
+              accessibilityRole="button"
+              accessibilityLabel="Devolver pacotes"
+            >
+              <Ionicons name="return-down-back-outline" size={22} color={colors.deliveryAccent} />
+              <View style={styles.actionTextWrap}>
+                <Text style={styles.actionTitle}>Devolver pacotes</Text>
+                <Text style={styles.actionDesc}>Devolver à base coletada</Text>
               </View>
             </TouchableOpacity>
           ) : null}

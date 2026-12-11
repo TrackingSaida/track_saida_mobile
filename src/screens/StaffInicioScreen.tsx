@@ -43,6 +43,7 @@ export default function StaffInicioScreen({ navigation }: Props) {
   const mostrarColeta = effectivePodeLerColeta(currentUser);
   const mostrarEntrada = effectiveEntradaObrigatoria(currentUser);
   const mostrarConferencia = effectiveConferenciaSaida(currentUser);
+  const mostrarDevolver = currentUser?.devolucao_sub_base_habilitada === true;
   const unreadAvisos = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnreadAvisos = useAvisosUnreadStore((s) => s.refresh);
   const recusadosTotal = usePedidosRecusadosStore((s) => s.total);
@@ -147,6 +148,19 @@ export default function StaffInicioScreen({ navigation }: Props) {
         />
 
         <MenuSection label="Ações rápidas">
+          {mostrarDevolver ? (
+            <PressableMenuRow
+              icon="return-down-back-outline"
+              title="Devolver pacotes"
+              subtitle="Para a base coletada"
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                navigation.navigate("DevolverPacotes");
+              }}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+            />
+          ) : null}
           {mostrarEntrada ? (
             <PressableMenuRow
               icon="enter-outline"

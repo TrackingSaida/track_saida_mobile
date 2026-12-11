@@ -48,7 +48,7 @@ const LABELS: Partial<Record<EventoHistoricoKey, string>> = {
   ausente: "Ocorrência",
   ausente_lote: "Ocorrência",
   cancelado: "Pedido cancelado",
-  devolucao: "Devolvido à base",
+  devolucao: "Devolvido à base coletada",
   nova_tentativa: "Nova tentativa liberada",
   liberacao_ausencias: "Nova tentativa liberada pela operação",
   coleta: "Pacote coletado",
@@ -135,7 +135,7 @@ export function normalizeEventoKey(evento?: string | null): EventoHistoricoKey {
 export function labelEventoHistorico(evento?: string | null, acaoLabel?: string | null): string {
   const key = normalizeEventoKey(evento);
   const fallback = String(acaoLabel ?? "").trim();
-  if (key === "leitura_removida" && fallback) return fallback;
+  if ((key === "leitura_removida" || key === "devolucao") && fallback) return fallback;
   const mapped = LABELS[key];
   if (mapped) return mapped;
   if (fallback) return fallback;
@@ -244,6 +244,10 @@ export function isEventoAusencia(evento?: string | null): boolean {
 
 export function isEventoCancelamento(evento?: string | null): boolean {
   return normalizeEventoKey(evento) === "cancelado";
+}
+
+export function isEventoDevolucao(evento?: string | null): boolean {
+  return normalizeEventoKey(evento) === "devolucao";
 }
 
 export function statusAntesDoCancelamento(

@@ -297,47 +297,61 @@ export async function clearAvulsoPhotoDraft(): Promise<void> {
 export async function saveDevolucaoPhotoDraft(draft: {
   idSaida: number | null;
   codigo?: string;
-  photoUri: string | null;
+  photoUri?: string | null;
+  photoUris?: string[];
+  recebidoPor?: string;
+  baseColetada?: string | null;
 }): Promise<void> {
+  const uris = Array.isArray(draft.photoUris)
+    ? draft.photoUris.filter(Boolean).slice(0, 3)
+    : draft.photoUri
+      ? [draft.photoUri]
+      : [];
   const payload: DevolucaoPhotoDraft = {
     kind: "devolucao",
     idSaida: draft.idSaida,
     codigo: draft.codigo,
-    photoUri: draft.photoUri,
+    photoUri: uris[0] ?? null,
+    photoUris: uris,
+    recebidoPor: draft.recebidoPor,
+    baseColetada: draft.baseColetada ?? null,
     updatedAt: Date.now(),
   };
   await writeJson(DEVOLUCAO_PATH, payload);
   await consumeMatchingPending(
     { kind: "devolucao", idSaida: draft.idSaida },
-    !!payload.photoUri
+    uris.length > 0
   );
 }
 
 export async function loadDevolucaoPhotoDraft(): Promise<DevolucaoPhotoDraft | null> {
   const parsed = await readJson<Partial<DevolucaoPhotoDraft>>(DEVOLUCAO_PATH);
   if (!parsed) return null;
-  let photoUri: string | null = typeof parsed.photoUri === "string" ? parsed.photoUri : null;
-  if (photoUri) {
-    try {
-      const info = await FileSystem.getInfoAsync(photoUri);
-      if (!info.exists) photoUri = null;
-    } catch {
-      photoUri = null;
-    }
-  }
+  const rawUris = Array.isArray(parsed.photoUris)
+    ? parsed.photoUris.filter((u): u is string => typeof u === "string" && !!u)
+    : typeof parsed.photoUri === "string" && parsed.photoUri
+      ? [parsed.photoUri]
+      : [];
+  const photoUris = await existingUris(rawUris.slice(0, 3));
+  let photoUri = photoUris[0] ?? null;
   const idSaida = typeof parsed.idSaida === "number" ? parsed.idSaida : null;
   const pending = await loadPendingCaptureRecord();
   if (
-    !photoUri &&
+    photoUris.length === 0 &&
     pendingCaptureMatchesScope(pending, { kind: "devolucao", idSaida })
   ) {
     photoUri = pending?.uri ?? null;
+    if (photoUri) photoUris.push(photoUri);
   }
   return {
     kind: "devolucao",
     idSaida,
     codigo: typeof parsed.codigo === "string" ? parsed.codigo : undefined,
     photoUri,
+    photoUris,
+    recebidoPor: typeof parsed.recebidoPor === "string" ? parsed.recebidoPor : undefined,
+    baseColetada:
+      typeof parsed.baseColetada === "string" ? parsed.baseColetada : parsed.baseColetada ?? null,
     updatedAt: Number(parsed.updatedAt) || Date.now(),
   };
 }

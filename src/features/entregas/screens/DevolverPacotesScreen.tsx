@@ -5,7 +5,6 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  FlatList,
   ActivityIndicator,
   Alert,
   Modal,
@@ -17,16 +16,14 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import type { BarcodeScanningResult } from "expo-camera";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useThemeColors } from "../../../theme/colors";
 import ScreenHeaderBar from "../../../components/ScreenHeaderBar";
 import EntregaCodigoHeader from "../components/EntregaCodigoHeader";
 import { useScannerTorch } from "../hooks/useScannerTorch";
 import ScannerTorchButton from "../components/ScannerTorchButton";
-import { getEntregas } from "../api";
-import type { EntregaListItem } from "../types";
+import { buscarPacoteDevolucao, type DevolucaoBuscaItem } from "../api";
 import { parseCodigoQrRaw } from "../../operacao/parseCodigoQr";
-import { matchesContains, matchesResolve } from "../utils/matchAvulsoSearch";
+import { listarBasesAtivas, type BaseItem } from "../../operacao/basesApi";
 import { takeDeliveryPhoto } from "../../../services/deliveryPhotoService";
 import {
   clearDevolucaoPhotoDraft,
@@ -39,32 +36,13 @@ import {
   OutboxKindConflictError,
 } from "../../../services/outbox/deliveryOutboxService";
 import { alertDevolucaoFeita } from "../utils/deliveryAlerts";
-import { useAuthStore } from "../../../store/authStore";
-import { decodeJwtPayload } from "../../../utils/jwt";
-import type { RootStackParamList } from "../../../../App";
+import { formatApiError } from "../../../utils/formatApiError";
 
-type Props = NativeStackScreenProps<RootStackParamList, "DevolverPacotes">;
+type Props = {
+  navigation: { goBack: () => void };
+};
 
-function searchEntregasByCodigo(
-  itens: EntregaListItem[],
-  query: string,
-  limit = 12
-): EntregaListItem[] {
-  const q = query.trim();
-  if (!q) return [];
-  return itens.filter((it) => matchesContains(it, q)).slice(0, limit);
-}
-
-function findEntregaByScan(itens: EntregaListItem[], raw: string): EntregaListItem | null {
-  const parsed = parseCodigoQrRaw(raw);
-  const candidates = [parsed.codigo, raw].map((v) => String(v ?? "").trim()).filter(Boolean);
-  if (candidates.length === 0) return null;
-
-  for (const item of itens) {
-    if (candidates.some((c) => matchesResolve(item, c))) return item;
-  }
-  return null;
-}
+const MAX_FOTOS = 3;
 
 export default function DevolverPacotesScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
@@ -72,23 +50,22 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
   const scanLockedRef = useRef(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
-  const token = useAuthStore((s) => s.token);
-  const claims = token ? decodeJwtPayload(token) : {};
-  const subBaseNome =
-    (typeof claims.sub_base_nome === "string" && claims.sub_base_nome.trim()) ||
-    (typeof claims.sub_base === "string" && claims.sub_base.trim()) ||
-    "base";
-
-  const [loading, setLoading] = useState(true);
-  const [pacotes, setPacotes] = useState<EntregaListItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [scannerVisible, setScannerVisible] = useState(false);
-  const [selected, setSelected] = useState<EntregaListItem | null>(null);
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [selected, setSelected] = useState<DevolucaoBuscaItem | null>(null);
+  const [recebidoPor, setRecebidoPor] = useState("");
+  const [photoUris, setPhotoUris] = useState<string[]>([]);
+  const [bases, setBases] = useState<BaseItem[]>([]);
+  const [basesLoading, setBasesLoading] = useState(false);
+  const [baseEscolhida, setBaseEscolhida] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [takingPhoto, setTakingPhoto] = useState(false);
   const photoCaptureActive = usePhotoCaptureStore((s) => s.hardwareBusy);
   const torch = useScannerTorch(scannerVisible && !!cameraPermission?.granted && !photoCaptureActive);
+
+  const precisaEscolherBase = Boolean(selected && !(selected.base || "").trim());
+  const baseDestino = (selected?.base || "").trim() || (baseEscolhida || "").trim() || null;
 
   const styles = useMemo(
     () =>
@@ -135,22 +112,6 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           fontSize: 14,
           fontWeight: "700",
         },
-        searchResultsWrap: {
-          marginHorizontal: 16,
-          marginBottom: 8,
-          maxHeight: 220,
-          borderWidth: 1,
-          borderColor: colors.separator,
-          borderRadius: 10,
-          backgroundColor: colors.backgroundCard,
-        },
-        searchResultItem: {
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          borderBottomWidth: StyleSheet.hairlineWidth,
-          borderBottomColor: colors.separator,
-        },
-        searchResultCliente: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
         content: { paddingHorizontal: 16, paddingBottom: 32 },
         emptyText: { color: colors.textSecondary, textAlign: "center", marginTop: 24 },
         card: {
@@ -169,12 +130,54 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
         },
         cliente: { marginTop: 8, color: colors.text, fontSize: 14, fontWeight: "600" },
         endereco: { marginTop: 4, color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
-        photoPreview: {
-          width: "100%",
-          height: 200,
-          borderRadius: 12,
-          backgroundColor: colors.chipBackground,
+        meta: { marginTop: 6, color: colors.textSecondary, fontSize: 13 },
+        label: {
+          fontSize: 13,
+          fontWeight: "700",
+          color: colors.textSecondary,
+          marginBottom: 6,
+        },
+        input: {
+          backgroundColor: colors.inputBackground,
+          borderWidth: 1,
+          borderColor: colors.inputBorder,
+          borderRadius: 10,
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          color: colors.text,
           marginBottom: 12,
+        },
+        baseOption: {
+          borderWidth: 1,
+          borderColor: colors.border,
+          borderRadius: 10,
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          marginBottom: 8,
+          backgroundColor: colors.backgroundCard,
+        },
+        baseOptionActive: {
+          borderColor: colors.primary,
+          backgroundColor: colors.primarySoft,
+        },
+        baseOptionText: { color: colors.text, fontWeight: "600", fontSize: 14 },
+        photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+        photoPreview: {
+          width: 96,
+          height: 96,
+          borderRadius: 10,
+          backgroundColor: colors.chipBackground,
+        },
+        photoRemove: {
+          position: "absolute",
+          top: 4,
+          right: 4,
+          width: 24,
+          height: 24,
+          borderRadius: 12,
+          backgroundColor: "rgba(0,0,0,0.55)",
+          alignItems: "center",
+          justifyContent: "center",
         },
         secondaryBtn: {
           minHeight: 46,
@@ -232,86 +235,99 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
     [colors]
   );
 
-  const carregarPacotes = useCallback(async () => {
-    setLoading(true);
+  const carregarBases = useCallback(async () => {
+    setBasesLoading(true);
     try {
-      // Só pacotes do motoboy logado (API mobile — não consulta admin).
-      const [pendentes, ausentes] = await Promise.all([
-        getEntregas("pendente"),
-        getEntregas("ausentes"),
-      ]);
-      const byId = new Map<number, EntregaListItem>();
-      for (const d of [...pendentes, ...ausentes]) {
-        byId.set(d.id_saida, d);
-      }
-      setPacotes(Array.from(byId.values()));
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Não foi possível carregar seus pacotes.";
-      Alert.alert("Erro", msg);
-      setPacotes([]);
+      const list = await listarBasesAtivas();
+      setBases(list);
+    } catch {
+      setBases([]);
     } finally {
-      setLoading(false);
+      setBasesLoading(false);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
-      void carregarPacotes();
-    }, [carregarPacotes])
+      void carregarBases();
+    }, [carregarBases])
   );
 
   const draftHydratedRef = useRef(false);
   useEffect(() => {
-    if (loading || draftHydratedRef.current) return;
+    if (draftHydratedRef.current) return;
     draftHydratedRef.current = true;
     let cancelled = false;
     void (async () => {
       const draft = await loadDevolucaoPhotoDraft();
       if (cancelled || !draft) return;
-      if (draft.idSaida) {
-        const found = pacotes.find((p) => p.id_saida === draft.idSaida);
-        if (found) setSelected(found);
+      if (draft.recebidoPor) setRecebidoPor(draft.recebidoPor);
+      if (draft.baseColetada) setBaseEscolhida(draft.baseColetada);
+      const uris = draft.photoUris?.length
+        ? draft.photoUris
+        : draft.photoUri
+          ? [draft.photoUri]
+          : [];
+      if (uris.length) setPhotoUris(uris);
+      if (draft.codigo) {
+        try {
+          const found = await buscarPacoteDevolucao(draft.codigo);
+          if (!cancelled) setSelected(found);
+        } catch {
+          /* rascunho sem pacote válido — usuário busca de novo */
+        }
       }
-      if (draft.photoUri) setPhotoUri(draft.photoUri);
     })();
     return () => {
       cancelled = true;
     };
-  }, [loading, pacotes]);
+  }, []);
 
   useEffect(() => {
-    if (!selected && !photoUri) return;
+    if (!selected && photoUris.length === 0 && !recebidoPor && !baseEscolhida) return;
     void saveDevolucaoPhotoDraft({
       idSaida: selected?.id_saida ?? null,
       codigo: selected?.codigo ?? undefined,
-      photoUri,
+      photoUris,
+      recebidoPor,
+      baseColetada: baseEscolhida,
     });
-  }, [selected, photoUri]);
+  }, [selected, photoUris, recebidoPor, baseEscolhida]);
 
-  const searchResults = useMemo(
-    () => searchEntregasByCodigo(pacotes, searchQuery),
-    [pacotes, searchQuery]
-  );
-
-  const selecionarPacote = useCallback((item: EntregaListItem) => {
-    setSelected(item);
-    setPhotoUri(null);
-    setSearchQuery("");
+  const limparSelecao = useCallback(() => {
+    setSelected(null);
+    setPhotoUris([]);
+    setBaseEscolhida(null);
   }, []);
 
-  const processarBuscaOuScan = useCallback(
-    (raw: string) => {
-      const found = findEntregaByScan(pacotes, raw);
-      if (!found) {
-        Alert.alert(
-          "Não encontrado",
-          "Nenhum pacote seu (pendente, em rota ou ausente) corresponde a este código."
-        );
+  const resolverCodigo = useCallback(
+    async (raw: string) => {
+      const parsed = parseCodigoQrRaw(raw);
+      const codigo = String(parsed.codigo || raw || "").trim();
+      if (!codigo) {
+        Alert.alert("Código", "Informe ou escaneie um código válido.");
         return;
       }
-      selecionarPacote(found);
+      setResolving(true);
+      try {
+        const found = await buscarPacoteDevolucao(codigo);
+        setSelected(found);
+        setSearchQuery("");
+        setPhotoUris([]);
+        setBaseEscolhida(null);
+        if (!(found.base || "").trim() && bases.length === 0) {
+          void carregarBases();
+        }
+      } catch (e) {
+        Alert.alert(
+          "Não encontrado",
+          formatApiError(e, "Pacote não encontrado nesta base.")
+        );
+      } finally {
+        setResolving(false);
+      }
     },
-    [pacotes, selecionarPacote]
+    [bases.length, carregarBases]
   );
 
   const handleBarcodeScanned = useCallback(
@@ -321,12 +337,12 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       if (!data) return;
       scanLockedRef.current = true;
       setScannerVisible(false);
-      processarBuscaOuScan(data);
+      void resolverCodigo(data);
       setTimeout(() => {
         scanLockedRef.current = false;
       }, 500);
     },
-    [processarBuscaOuScan]
+    [resolverCodigo]
   );
 
   const openScanner = useCallback(async () => {
@@ -342,14 +358,16 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
   }, [cameraPermission?.granted, requestCameraPermission]);
 
   const tirarFoto = useCallback(async () => {
-    if (takingPhoto) return;
+    if (takingPhoto || photoUris.length >= MAX_FOTOS) return;
     setScannerVisible(false);
     setTakingPhoto(true);
     try {
       await saveDevolucaoPhotoDraft({
         idSaida: selected?.id_saida ?? null,
         codigo: selected?.codigo ?? undefined,
-        photoUri,
+        photoUris,
+        recebidoPor,
+        baseColetada: baseEscolhida,
       });
       const result = await takeDeliveryPhoto({
         kind: "devolucao",
@@ -361,35 +379,48 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
         }
         return;
       }
-      // takeDeliveryPhoto já faz preparePhoto antes de fechar a câmera.
-      setPhotoUri(result.photo.uri);
-      await saveDevolucaoPhotoDraft({
-        idSaida: selected?.id_saida ?? null,
-        codigo: selected?.codigo ?? undefined,
-        photoUri: result.photo.uri,
-      });
+      setPhotoUris((prev) => [...prev, result.photo.uri].slice(0, MAX_FOTOS));
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Não foi possível tirar a foto.";
       Alert.alert("Foto", msg);
     } finally {
       setTakingPhoto(false);
     }
-  }, [takingPhoto, selected, photoUri]);
+  }, [takingPhoto, photoUris, selected, recebidoPor, baseEscolhida]);
 
   const confirmarDevolucao = useCallback(async () => {
-    if (!selected || !photoUri || submitting) return;
+    if (!selected || submitting) return;
+    const nome = recebidoPor.trim();
+    if (!nome) {
+      Alert.alert("Quem recebeu", "Informe o nome de quem recebeu a devolução.");
+      return;
+    }
+    if (photoUris.length === 0) {
+      Alert.alert("Comprovante", "Tire ao menos uma foto do comprovante.");
+      return;
+    }
+    if (precisaEscolherBase && !baseEscolhida) {
+      Alert.alert("Base", "Selecione a base cadastrada que recebeu a devolução.");
+      return;
+    }
+    if (precisaEscolherBase && bases.length === 0) {
+      Alert.alert("Base", "Não há base ativa cadastrada para receber a devolução.");
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await enqueueDevolucaoCompletion({
         idSaidas: [selected.id_saida],
-        photoUris: [photoUri],
+        photoUris,
+        recebidoPor: nome,
+        baseColetada: precisaEscolherBase ? baseEscolhida || undefined : undefined,
       });
       const codigo = selected.codigo;
-      setSelected(null);
-      setPhotoUri(null);
-      setPacotes((prev) => prev.filter((d) => d.id_saida !== selected.id_saida));
+      const destino = baseDestino || "base";
+      limparSelecao();
+      setRecebidoPor("");
       await clearDevolucaoPhotoDraft();
-      alertDevolucaoFeita(codigo, subBaseNome, undefined, result.queued);
+      alertDevolucaoFeita(codigo, destino, undefined, result.queued);
     } catch (e) {
       if (e instanceof OutboxKindConflictError) {
         Alert.alert("Envio pendente", e.message);
@@ -401,17 +432,24 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
     } finally {
       setSubmitting(false);
     }
-  }, [selected, photoUri, submitting, subBaseNome]);
+  }, [
+    selected,
+    submitting,
+    recebidoPor,
+    photoUris,
+    precisaEscolherBase,
+    baseEscolhida,
+    bases.length,
+    baseDestino,
+    limparSelecao,
+  ]);
 
-  if (loading) {
-    return (
-      <View style={[styles.container, styles.centered]}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
-  }
-
-  const canConfirm = Boolean(selected && photoUri) && !submitting;
+  const canConfirm =
+    Boolean(selected) &&
+    recebidoPor.trim().length > 0 &&
+    photoUris.length > 0 &&
+    (!precisaEscolherBase || Boolean(baseEscolhida)) &&
+    !submitting;
 
   return (
     <View style={styles.container}>
@@ -422,14 +460,14 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       />
 
       <Text style={styles.hint}>
-        Busque ou escaneie um pacote seu para devolver à {subBaseNome}. A foto do comprovante é
-        obrigatória.
+        Busque ou escaneie qualquer pacote desta operação para devolver à base coletada. Informe quem
+        recebeu e anexe até {MAX_FOTOS} comprovantes.
       </Text>
 
       <View style={styles.searchRow}>
         <TextInput
           style={styles.searchInput}
-          placeholder="Buscar código"
+          placeholder="Código do pacote"
           placeholderTextColor={colors.placeholder}
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -437,66 +475,40 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           autoCorrect={false}
           returnKeyType="search"
           onSubmitEditing={() => {
-            if (searchResults.length === 1) selecionarPacote(searchResults[0]);
-            else if (searchQuery.trim()) processarBuscaOuScan(searchQuery);
+            if (searchQuery.trim()) void resolverCodigo(searchQuery);
           }}
         />
-        <TouchableOpacity style={styles.searchIconBtn} onPress={() => void openScanner()}>
-          <Ionicons name="scan-outline" size={22} color={colors.primaryContrast} />
-          <Text style={styles.searchIconBtnText}>Escanear</Text>
+        <TouchableOpacity
+          style={styles.searchIconBtn}
+          onPress={() => {
+            if (searchQuery.trim()) void resolverCodigo(searchQuery);
+            else void openScanner();
+          }}
+          disabled={resolving}
+        >
+          {resolving ? (
+            <ActivityIndicator color={colors.primaryContrast} />
+          ) : (
+            <>
+              <Ionicons name="scan-outline" size={22} color={colors.primaryContrast} />
+              <Text style={styles.searchIconBtnText}>Escanear</Text>
+            </>
+          )}
         </TouchableOpacity>
       </View>
-
-      {searchQuery.trim().length > 0 ? (
-        <View style={styles.searchResultsWrap}>
-          <FlatList
-            data={searchResults}
-            keyExtractor={(item) => `search-${item.id_saida}`}
-            keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={
-              <View style={styles.searchResultItem}>
-                <Text style={styles.searchResultCliente}>
-                  Nenhum pacote encontrado com esse trecho.
-                </Text>
-              </View>
-            }
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.searchResultItem}
-                onPress={() => selecionarPacote(item)}
-              >
-                <EntregaCodigoHeader
-                  codigo={(item.codigo_exibicao || item.codigo || "").trim() || item.codigo}
-                  servico={item.servico}
-                  exibicao={item.exibicao}
-                  compact
-                />
-                {item.cliente ? (
-                  <Text style={styles.searchResultCliente} numberOfLines={1}>
-                    {item.cliente}
-                  </Text>
-                ) : null}
-              </TouchableOpacity>
-            )}
-          />
-        </View>
-      ) : null}
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {!selected ? (
           <Text style={styles.emptyText}>
-            {pacotes.length === 0
-              ? "Você não tem pacotes pendentes, em rota ou ausentes para devolver."
-              : "Digite o código ou toque em Escanear para escolher o pacote."}
+            Digite o código ou toque em Escanear para localizar o pacote nesta operação.
           </Text>
         ) : (
           <>
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Pacote selecionado</Text>
               <EntregaCodigoHeader
-                codigo={(selected.codigo_exibicao || selected.codigo || "").trim() || selected.codigo}
+                codigo={(selected.codigo_exibicao || selected.codigo || "").trim() || selected.codigo || ""}
                 servico={selected.servico}
-                exibicao={selected.exibicao}
               />
               {selected.cliente ? <Text style={styles.cliente}>{selected.cliente}</Text> : null}
               {selected.endereco_formatado || selected.endereco ? (
@@ -504,25 +516,74 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
                   {selected.endereco_formatado || selected.endereco}
                 </Text>
               ) : null}
-              <TouchableOpacity
-                style={styles.clearBtn}
-                onPress={() => {
-                  setSelected(null);
-                  setPhotoUri(null);
-                }}
-              >
+              <Text style={styles.meta}>
+                Situação: {selected.status_label}
+                {selected.ja_cancelado ? " · já cancelado" : ""}
+              </Text>
+              {selected.base ? (
+                <Text style={styles.meta}>Base coletada: {selected.base}</Text>
+              ) : null}
+              <TouchableOpacity style={styles.clearBtn} onPress={limparSelecao}>
                 <Text style={styles.clearBtnText}>Trocar pacote</Text>
               </TouchableOpacity>
             </View>
 
-            {photoUri ? (
-              <Image source={{ uri: photoUri }} style={styles.photoPreview} resizeMode="cover" />
+            {precisaEscolherBase ? (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>Para qual base devolver?</Text>
+                {basesLoading ? (
+                  <ActivityIndicator color={colors.primary} />
+                ) : bases.length === 0 ? (
+                  <Text style={styles.emptyText}>
+                    Não há base ativa cadastrada. Cadastre uma base antes de concluir.
+                  </Text>
+                ) : (
+                  bases.map((b) => {
+                    const ativa = baseEscolhida === b.base;
+                    return (
+                      <TouchableOpacity
+                        key={b.id_base}
+                        style={[styles.baseOption, ativa && styles.baseOptionActive]}
+                        onPress={() => setBaseEscolhida(b.base)}
+                      >
+                        <Text style={styles.baseOptionText}>{b.base}</Text>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
+              </View>
+            ) : null}
+
+            <Text style={styles.label}>Quem recebeu</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Nome de quem recebeu"
+              placeholderTextColor={colors.placeholder}
+              value={recebidoPor}
+              onChangeText={setRecebidoPor}
+              autoCapitalize="words"
+            />
+
+            {photoUris.length > 0 ? (
+              <View style={styles.photoRow}>
+                {photoUris.map((uri) => (
+                  <View key={uri}>
+                    <Image source={{ uri }} style={styles.photoPreview} resizeMode="cover" />
+                    <TouchableOpacity
+                      style={styles.photoRemove}
+                      onPress={() => setPhotoUris((prev) => prev.filter((u) => u !== uri))}
+                    >
+                      <Ionicons name="close" size={14} color="#fff" />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
             ) : null}
 
             <TouchableOpacity
               style={styles.secondaryBtn}
               onPress={() => void tirarFoto()}
-              disabled={takingPhoto}
+              disabled={takingPhoto || photoUris.length >= MAX_FOTOS}
             >
               {takingPhoto ? (
                 <ActivityIndicator color={colors.primary} />
@@ -530,7 +591,11 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
                 <>
                   <Ionicons name="camera-outline" size={20} color={colors.primary} />
                   <Text style={styles.secondaryBtnText}>
-                    {photoUri ? "Tirar outra foto" : "Tirar foto"}
+                    {photoUris.length === 0
+                      ? "Tirar foto"
+                      : photoUris.length >= MAX_FOTOS
+                        ? `Limite de ${MAX_FOTOS} fotos`
+                        : `Adicionar foto (${photoUris.length}/${MAX_FOTOS})`}
                   </Text>
                 </>
               )}
@@ -544,7 +609,11 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
               {submitting ? (
                 <ActivityIndicator color={colors.primaryContrast} />
               ) : (
-                <Text style={styles.primaryBtnText}>Confirmar devolução</Text>
+                <Text style={styles.primaryBtnText}>
+                  {baseDestino
+                    ? `Confirmar devolução à ${baseDestino}`
+                    : "Confirmar devolução"}
+                </Text>
               )}
             </TouchableOpacity>
           </>
@@ -573,14 +642,14 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           {photoCaptureActive ? (
             <View style={[StyleSheet.absoluteFill, { backgroundColor: "#000" }]} />
           ) : (
-          <CameraView
-            style={StyleSheet.absoluteFill}
-            facing="back"
-            barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-            enableTorch={torch.enableTorch}
-            onCameraReady={torch.onCameraReady}
-            onBarcodeScanned={scanLockedRef.current ? undefined : handleBarcodeScanned}
-          />
+            <CameraView
+              style={StyleSheet.absoluteFill}
+              facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              enableTorch={torch.enableTorch}
+              onCameraReady={torch.onCameraReady}
+              onBarcodeScanned={scanLockedRef.current ? undefined : handleBarcodeScanned}
+            />
           )}
           <ScannerTorchButton
             mode={torch.mode}
@@ -588,7 +657,9 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
             style={{ top: insets.top + 72, right: 16 }}
           />
           <View style={[styles.scannerFooter, { bottom: Math.max(14, insets.bottom) }]}>
-            <Text style={styles.scannerFooterText}>Busca pacotes seus (pendentes e ausentes)</Text>
+            <Text style={styles.scannerFooterText}>
+              Qualquer pacote desta operação pode ser devolvido
+            </Text>
           </View>
         </View>
       </Modal>

@@ -13,6 +13,7 @@ import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { CompositeNavigationProp } from "@react-navigation/native";
 import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { Ionicons } from "@expo/vector-icons";
 import GradientScreenHeader from "../components/ui/GradientScreenHeader";
 import AppBrandTitleLogo from "../components/AppBrandTitleLogo";
 import NotificationBellButton from "../components/NotificationBellButton";
@@ -112,6 +113,7 @@ export default function HomeScreen() {
   const subBase = claims.sub_base || "";
   const showColeta = effectivePodeLerColeta(currentUser);
   const showEntrada = effectivePodeRealizarEntrada(currentUser);
+  const showDevolver = currentUser?.devolucao_sub_base_habilitada === true;
   const unreadCount = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnread = useAvisosUnreadStore((s) => s.refresh);
   const [saidaPendente, setSaidaPendente] = useState<SaidaSessoesPendentesResponse | null>(null);
@@ -311,6 +313,22 @@ export default function HomeScreen() {
         },
         sessionBannerTitle: { color: colors.text, fontWeight: "700", fontSize: 16 },
         sessionBannerText: { color: colors.textSecondary, marginTop: 6, lineHeight: 20 },
+        devolverBtn: {
+          marginTop: space.md,
+          backgroundColor: colors.backgroundCard,
+          borderRadius: 14,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: colors.border,
+          paddingHorizontal: space.md,
+          paddingVertical: space.md,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.sm,
+          minHeight: 56,
+        },
+        devolverTextCol: { flex: 1, minWidth: 0 },
+        devolverTitle: { color: colors.text, fontWeight: "700", fontSize: 15 },
+        devolverSubtitle: { color: colors.textSecondary, fontSize: 13, marginTop: 2 },
       }),
     [colors]
   );
@@ -520,6 +538,21 @@ export default function HomeScreen() {
           resumo={data.resumo}
           onPressDetails={() => navigation.navigate("ResumoDetalhe")}
         />
+        {showDevolver ? (
+          <TouchableOpacity
+            style={styles.devolverBtn}
+            onPress={() => navigation.navigate("DevolverPacotes")}
+            accessibilityRole="button"
+            accessibilityLabel="Devolver pacotes"
+          >
+            <Ionicons name="return-down-back-outline" size={20} color={colors.deliveryAccent} />
+            <View style={styles.devolverTextCol}>
+              <Text style={styles.devolverTitle}>Devolver pacotes</Text>
+              <Text style={styles.devolverSubtitle}>Para a base coletada</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
       <Modal
         visible={revisandoSaida}

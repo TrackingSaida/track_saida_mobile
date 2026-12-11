@@ -56,6 +56,10 @@ export type OutboxDeliveryAction = {
   entregueBody?: EntregueBody;
   motivoId?: number;
   observacao?: string;
+  /** Devolução: nome de quem recebeu na base. */
+  recebidoPor?: string;
+  /** Devolução: base escolhida quando o pacote não tem `saidas.base`. */
+  baseColetada?: string;
   photos: OutboxPhotoEntry[];
   fotoObrigatoria: boolean;
   /** PRD-020 coleta offline */

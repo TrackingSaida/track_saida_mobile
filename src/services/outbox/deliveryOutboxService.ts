@@ -226,6 +226,8 @@ export async function enqueueAusenteCompletion(params: {
 export async function enqueueDevolucaoCompletion(params: {
   idSaidas: number[];
   observacao?: string;
+  recebidoPor: string;
+  baseColetada?: string;
   photoUris: string[];
   clientActionId?: string;
 }): Promise<EnqueueCompletionResult> {
@@ -233,7 +235,12 @@ export async function enqueueDevolucaoCompletion(params: {
   const idSaidas = [...new Set(params.idSaidas.filter((id) => id > 0))];
   const photoUris = params.photoUris.slice(0, 3);
   const photoIds = photoUris.map(() => createPhotoId());
+  const recebidoPor = (params.recebidoPor || "").trim();
+  const baseColetada = (params.baseColetada || "").trim() || undefined;
 
+  if (!recebidoPor) {
+    throw new Error("Informe o nome de quem recebeu a devolução.");
+  }
   if (photoIds.length === 0) {
     throw new Error("Tire a foto do comprovante de devolução antes de confirmar.");
   }
@@ -262,6 +269,8 @@ export async function enqueueDevolucaoCompletion(params: {
     attempts: 0,
     state: "pending",
     observacao: params.observacao,
+    recebidoPor,
+    baseColetada,
     photos: photoEntries.map((p, index) => ({
       localUri: p.localUri,
       photoId: photoIds[index],

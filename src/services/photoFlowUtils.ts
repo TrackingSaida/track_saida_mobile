@@ -113,7 +113,11 @@ export type DevolucaoPhotoDraft = {
   kind: "devolucao";
   idSaida: number | null;
   codigo?: string;
+  /** Legado: uma foto. Preferir `photoUris`. */
   photoUri: string | null;
+  photoUris?: string[];
+  recebidoPor?: string;
+  baseColetada?: string | null;
   updatedAt: number;
 };
 
