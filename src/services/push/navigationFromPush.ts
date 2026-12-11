@@ -88,6 +88,14 @@ export function navigateFromPushData(
           });
         }
         break;
+      case "rota_pedido_entrou":
+      case "rota_pedido_saiu":
+        if (motoboy) {
+          navigation.navigate("RotaCargaHistorico");
+        } else {
+          navigation.navigate("Home", { screen: "HomeInicio" });
+        }
+        break;
       case "transferencia_pendente":
         // Gate global no App; usa payload e faz fallback no GET. Se a fila ficar vazia, vai ao Início.
         void import("../../features/entregas/utils/transferPendingFlow").then(

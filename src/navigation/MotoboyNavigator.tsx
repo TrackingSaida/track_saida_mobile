@@ -43,6 +43,7 @@ import FechamentoDetailScreen from "../features/fechamentos/screens/FechamentoDe
 import AvisosScreen from "../features/avisos/screens/AvisosScreen";
 import AvisoDetailScreen from "../features/avisos/screens/AvisoDetailScreen";
 import EnviarAvisoScreen from "../features/avisos/screens/EnviarAvisoScreen";
+import RotaCargaHistoricoScreen from "../features/entregas/screens/RotaCargaHistoricoScreen";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -225,6 +226,7 @@ export default function MotoboyRootNavigator({ onLogout }: { onLogout: () => Pro
       <RootStack.Screen name="FechamentoDetail" component={FechamentoDetailScreen} />
       <RootStack.Screen name="Avisos" component={AvisosScreen} />
       <RootStack.Screen name="AvisoDetail" component={AvisoDetailScreen} />
+      <RootStack.Screen name="RotaCargaHistorico" component={RotaCargaHistoricoScreen} />
     </RootStack.Navigator>
   );
 }
