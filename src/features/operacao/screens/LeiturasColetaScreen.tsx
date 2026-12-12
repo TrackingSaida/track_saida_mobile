@@ -220,7 +220,10 @@ export default function LeiturasColetaScreen() {
   }, [carregar, cursor, hasMore, loading, loadingMore]);
 
   const aplicarTotaisNaVolta = useCallback(
-    (totais: TotaisColetaBase) => {
+    (
+      totais: TotaisColetaBase,
+      meta?: { servicoRemovido?: string; codigoRemovido?: string }
+    ) => {
       navigation.navigate({
         name: "LeituraColetas",
         params: {
@@ -231,6 +234,8 @@ export default function LeiturasColetaScreen() {
             shopee: Number(totais.shopee) || 0,
             mercado_livre: Number(totais.mercado_livre) || 0,
             avulso: Number(totais.avulso) || 0,
+            servicoRemovido: meta?.servicoRemovido,
+            codigoRemovido: meta?.codigoRemovido,
           },
         },
         merge: true,
@@ -253,7 +258,10 @@ export default function LeiturasColetaScreen() {
       try {
         const result = await removerLeituraColeta(item.id_saida);
         playSound("success");
-        aplicarTotaisNaVolta(result.totais);
+        aplicarTotaisNaVolta(result.totais, {
+          servicoRemovido: item.servico || undefined,
+          codigoRemovido: result.codigo || item.codigo || undefined,
+        });
         Alert.alert(
           "Leitura removida",
           `Leitura removida com sucesso.\n${result.codigo || item.codigo}`
@@ -345,7 +353,17 @@ export default function LeiturasColetaScreen() {
                     )
                   );
                   if (result.totais) {
-                    aplicarTotaisNaVolta(result.totais as unknown as TotaisColetaBase);
+                    const itemRemovido = itens.find(
+                      (x) =>
+                        x.id_saida === result.id_saida ||
+                        String(x.codigo || "").toUpperCase() === codigo.toUpperCase()
+                    );
+                    aplicarTotaisNaVolta(result.totais as unknown as TotaisColetaBase, {
+                      servicoRemovido:
+                        itemRemovido?.servico ||
+                        (classified.ok ? classified.servico : undefined),
+                      codigoRemovido: result.codigo || codigo,
+                    });
                   } else {
                     void carregar({ reset: true });
                   }
@@ -367,7 +385,7 @@ export default function LeiturasColetaScreen() {
         ]
       );
     },
-    [aplicarTotaisNaVolta, baseId, baseNome, carregar, dataRef, scanBusy]
+    [aplicarTotaisNaVolta, baseId, baseNome, carregar, dataRef, itens, scanBusy]
   );
 
   const openScanner = useCallback(async () => {

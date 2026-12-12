@@ -82,6 +82,8 @@ export type ColetasFluxoParamList = {
           shopee: number;
           mercado_livre: number;
           avulso: number;
+          servicoRemovido?: string;
+          codigoRemovido?: string;
         };
       }
     | undefined;

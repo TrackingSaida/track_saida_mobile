@@ -92,6 +92,22 @@ const SESSAO_SERVIDOR_VAZIA: SessaoServidorLeitura = {
   erro: null,
 };
 
+type TotaisDiaMotoboy = {
+  total: number;
+  shopee: number;
+  ml: number;
+  avulso: number;
+  carregado: boolean;
+};
+
+const TOTAIS_DIA_VAZIO: TotaisDiaMotoboy = {
+  total: 0,
+  shopee: 0,
+  ml: 0,
+  avulso: 0,
+  carregado: false,
+};
+
 function codigoErroAxios(err: unknown): string | null {
   const ax = err as AxiosError<{ detail?: { code?: string } | string; code?: string }>;
   const data = ax.response?.data;
@@ -357,6 +373,7 @@ export default function LeituraSaidasScreen() {
   const [motoboyId, setMotoboyId] = useState<number | null>(null);
   const [motoboyNome, setMotoboyNome] = useState("");
   const [sessaoServidor, setSessaoServidor] = useState<SessaoServidorLeitura>(SESSAO_SERVIDOR_VAZIA);
+  const [totaisDiaMotoboy, setTotaisDiaMotoboy] = useState<TotaisDiaMotoboy>(TOTAIS_DIA_VAZIO);
   const [codigoInput, setCodigoInput] = useState("");
   const [leituras, setLeituras] = useState<LeituraSaidaItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1057,16 +1074,33 @@ export default function LeituraSaidasScreen() {
     motoboyId != null ? confirmadoPorMotoboy[motoboyId] ?? null : null;
 
   const aplicarResumoConfirmado = useCallback((motoboyKey: number, res: ConfirmarLeituraResult) => {
+    // Após finalizar, o agregado do dia vem de getConferenciaDetalhe (sem sessao_id).
+    // Aqui só marca um valor provisório; carregarConfirmadoMotoboy sobrescreve em seguida.
     setConfirmadoPorMotoboy((prev) => ({
       ...prev,
       [motoboyKey]: {
-        qtdConfirmada: Number(res.qtd_no_momento ?? res.total) || 0,
+        qtdConfirmada: Number(res.total) || Number(res.qtd_no_momento) || 0,
         totalDia: Number(res.total) || 0,
         shopee: Number(res.sum_shopee) || 0,
         ml: Number(res.sum_mercado) || 0,
         avulso: Number(res.sum_avulso) || 0,
       },
     }));
+  }, []);
+
+  const aplicarTotaisDiaDaSessao = useCallback((sessao: {
+    total_dia?: number;
+    shopee_dia?: number;
+    ml_dia?: number;
+    avulso_dia?: number;
+  }) => {
+    setTotaisDiaMotoboy({
+      total: Number(sessao.total_dia) || 0,
+      shopee: Number(sessao.shopee_dia) || 0,
+      ml: Number(sessao.ml_dia) || 0,
+      avulso: Number(sessao.avulso_dia) || 0,
+      carregado: true,
+    });
   }, []);
 
   const carregarConfirmadoMotoboy = useCallback(
@@ -1287,6 +1321,7 @@ export default function LeituraSaidasScreen() {
   }, []);
 
   const aplicarSessaoServidor = useCallback((sessao: Awaited<ReturnType<typeof recuperarSessaoAbertaStaff>>) => {
+    aplicarTotaisDiaDaSessao(sessao);
     if (!sessao.fluxo_confirmacao_ativo || sessao.sessao_id == null || sessao.sessao_status !== "ABERTA") {
       setSessaoServidor(SESSAO_SERVIDOR_VAZIA);
       useStaffScanSessionStore.getState().setSessaoId(null, null);
@@ -1312,7 +1347,7 @@ export default function LeituraSaidasScreen() {
     // Não associa id_saida por ordem (risco de remoção do pacote errado).
     // id_saida vem de /saidas/ler (unwrap corrigido) ou da lista fallback por saidaIds.
     return proxima;
-  }, []);
+  }, [aplicarTotaisDiaDaSessao]);
 
   const recuperarSessaoDoServidor = useCallback(
     async (idMotoboy: number) => {
@@ -1364,9 +1399,10 @@ export default function LeituraSaidasScreen() {
         setLeituras([]);
         setSessaoFinalizadaSnap(null);
         setSessaoServidor(SESSAO_SERVIDOR_VAZIA);
+        setTotaisDiaMotoboy(TOTAIS_DIA_VAZIO);
       }
       setModalSelecaoMotoboyVisible(false);
-      if (fluxoSessaoAtivo) void recuperarSessaoDoServidor(item.id_motoboy);
+      void recuperarSessaoDoServidor(item.id_motoboy);
       suppressAutoCameraRef.current = false;
     },
     [conferenciaHabilitada, fluxoSessaoAtivo, motoboyId, recuperarSessaoDoServidor, sessaoServidor.status, sessaoServidor.total]
@@ -1374,9 +1410,9 @@ export default function LeituraSaidasScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!fluxoSessaoAtivo || motoboyId == null) return;
+      if (motoboyId == null) return;
       void recuperarSessaoDoServidor(motoboyId);
-    }, [fluxoSessaoAtivo, motoboyId, recuperarSessaoDoServidor])
+    }, [motoboyId, recuperarSessaoDoServidor])
   );
 
   const handleConfirmarLeitura = useCallback(async () => {
@@ -1431,6 +1467,8 @@ export default function LeituraSaidasScreen() {
       setSessaoServidor(SESSAO_SERVIDOR_VAZIA);
       useStaffScanSessionStore.getState().setSessaoId(null, null);
       aplicarResumoConfirmado(motoboyId, res);
+      void carregarConfirmadoMotoboy(motoboyId);
+      void recuperarSessaoDoServidor(motoboyId);
       // Volta à tela principal de registrar saída (sem precisar Fechar o scan).
       fecharCamera();
       pushFeedback(
@@ -1475,6 +1513,7 @@ export default function LeituraSaidasScreen() {
     recuperarSessaoDoServidor,
     pushFeedback,
     aplicarResumoConfirmado,
+    carregarConfirmadoMotoboy,
     fecharCamera,
   ]);
 
@@ -1635,18 +1674,73 @@ export default function LeituraSaidasScreen() {
         if (res.sessao_id != null) {
           const idSessao = Number(res.sessao_id);
           const versaoSessao = res.sessao_versao ?? null;
+          const totalSessaoDepois = Number(res.sessao_total ?? 0);
+          const totalSessaoAntes = Number(sessaoServidor.total) || 0;
+          const tinhaSessaoSincronizada = Number(sessaoServidor.id) > 0;
+          const acrescentou =
+            tinhaSessaoSincronizada && totalSessaoDepois > totalSessaoAntes;
           setSessaoServidor((atual) => ({
             id: idSessao,
             versao: versaoSessao,
-            total: Number(res.sessao_total ?? 0),
+            total: totalSessaoDepois,
             status: res.sessao_status || "ABERTA",
             saidaIds: atual.saidaIds,
             carregando: false,
             erro: null,
           }));
+          if (acrescentou) {
+            const bucket = classifyServicoBucket(
+              (res.servico != null && String(res.servico).trim() !== ""
+                ? String(res.servico).trim()
+                : inferServicoSaida(c)) || "Avulso"
+            );
+            setTotaisDiaMotoboy((prev) => {
+              // Sem baseline do GET: não inventa carregado=true em cima de zeros.
+              if (!prev.carregado) return prev;
+              const next = {
+                total: (Number(prev.total) || 0) + 1,
+                shopee: Number(prev.shopee) || 0,
+                ml: Number(prev.ml) || 0,
+                avulso: Number(prev.avulso) || 0,
+                carregado: true,
+              };
+              if (bucket === "Shopee") next.shopee += 1;
+              else if (bucket === "ML") next.ml += 1;
+              else next.avulso += 1;
+              return next;
+            });
+          }
+          if (!totaisDiaMotoboy.carregado || !tinhaSessaoSincronizada) {
+            void recuperarSessaoDoServidor(motoboyId);
+          }
           const store = useStaffScanSessionStore.getState();
           store.setSessaoId(idSessao, versaoSessao);
           store.clearConfirmada();
+        } else {
+          // Legado: só otimismo com baseline; senão recupera do servidor.
+          if (totaisDiaMotoboy.carregado) {
+            const bucket = classifyServicoBucket(
+              (res.servico != null && String(res.servico).trim() !== ""
+                ? String(res.servico).trim()
+                : inferServicoSaida(c)) || "Avulso"
+            );
+            setTotaisDiaMotoboy((prev) => {
+              if (!prev.carregado) return prev;
+              const next = {
+                total: (Number(prev.total) || 0) + 1,
+                shopee: Number(prev.shopee) || 0,
+                ml: Number(prev.ml) || 0,
+                avulso: Number(prev.avulso) || 0,
+                carregado: true,
+              };
+              if (bucket === "Shopee") next.shopee += 1;
+              else if (bucket === "ML") next.ml += 1;
+              else next.avulso += 1;
+              return next;
+            });
+          } else {
+            void recuperarSessaoDoServidor(motoboyId);
+          }
         }
 
         const inferido = inferServicoSaida(c);
@@ -1902,7 +1996,19 @@ export default function LeituraSaidasScreen() {
         }, 400);
       }
     },
-    [codigosLidosSessaoMotoboy, leituras, motoboyId, motoboyNome, podeLerSaida, pushFeedback, bloquearSaidaSemColeta]
+    [
+      codigosLidosSessaoMotoboy,
+      leituras,
+      motoboyId,
+      motoboyNome,
+      podeLerSaida,
+      pushFeedback,
+      bloquearSaidaSemColeta,
+      recuperarSessaoDoServidor,
+      sessaoServidor.id,
+      sessaoServidor.total,
+      totaisDiaMotoboy.carregado,
+    ]
   );
 
   const handleRegistrarManual = useCallback(async () => {
@@ -2263,24 +2369,26 @@ export default function LeituraSaidasScreen() {
         ) : null}
 
         <View style={styles.resumoCard}>
-          <Text style={styles.sessaoTitulo}>Confirmado hoje</Text>
-          {carregandoConfirmado && !confirmadoAtual ? (
-            <ActivityIndicator color={colors.primary} style={{ marginVertical: 12 }} />
-          ) : (
-            <Text style={styles.totalGigante}>
-              {motoboySelecionadoOk ? confirmadoAtual?.qtdConfirmada ?? 0 : 0}
-            </Text>
-          )}
-          <Text style={styles.totalLegenda}>
-            Quantidade já confirmada do motoboy selecionado
+          <Text style={styles.sessaoTitulo}>Total do dia</Text>
+          <Text style={styles.totalGigante}>
+            {motoboySelecionadoOk
+              ? totaisDiaMotoboy.carregado
+                ? totaisDiaMotoboy.total
+                : confirmadoAtual?.totalDia ?? confirmadoAtual?.qtdConfirmada ?? 0
+              : 0}
           </Text>
-          {motoboySelecionadoOk && confirmadoAtual && (confirmadoAtual.shopee + confirmadoAtual.ml + confirmadoAtual.avulso > 0) ? (
+          <Text style={styles.totalLegenda}>
+            Total do motoboy hoje + o que acabou de ser lido
+          </Text>
+          {motoboySelecionadoOk &&
+          totaisDiaMotoboy.carregado &&
+          totaisDiaMotoboy.shopee + totaisDiaMotoboy.ml + totaisDiaMotoboy.avulso > 0 ? (
             <View style={styles.servicoBadgesRow}>
               {(
                 [
-                  ["Shopee", confirmadoAtual.shopee],
-                  ["ML", confirmadoAtual.ml],
-                  ["Avulso", confirmadoAtual.avulso],
+                  ["Shopee", totaisDiaMotoboy.shopee],
+                  ["ML", totaisDiaMotoboy.ml],
+                  ["Avulso", totaisDiaMotoboy.avulso],
                 ] as const
               ).map(([nome, qtd]) => {
                 const cv = coresBadgeServicoLabel(nome);
@@ -2295,6 +2403,13 @@ export default function LeituraSaidasScreen() {
                 );
               })}
             </View>
+          ) : null}
+          {conferenciaHabilitada && motoboySelecionadoOk ? (
+            <Text style={[styles.totalLegenda, { marginTop: 8 }]}>
+              {carregandoConfirmado && !confirmadoAtual
+                ? "Carregando conferência…"
+                : `Confirmado na conferência: ${confirmadoAtual?.qtdConfirmada ?? 0}`}
+            </Text>
           ) : null}
 
           <Text style={[styles.sessaoTitulo, { marginTop: 18 }]}>Nesta sessão</Text>
