@@ -4,6 +4,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Pressable,
   StyleSheet,
   ActivityIndicator,
   Alert,
@@ -72,6 +73,8 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
   const [bases, setBases] = useState<BaseItem[]>([]);
   const [basesLoading, setBasesLoading] = useState(false);
   const [baseEscolhida, setBaseEscolhida] = useState<string | null>(null);
+  const [basePickerVisible, setBasePickerVisible] = useState(false);
+  const [baseSearchQuery, setBaseSearchQuery] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [takingPhoto, setTakingPhoto] = useState(false);
   const photoCaptureActive = usePhotoCaptureStore((s) => s.hardwareBusy);
@@ -79,6 +82,20 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
 
   const precisaEscolherBase = Boolean(selected && !(selected.base || "").trim());
   const baseDestino = (selected?.base || "").trim() || (baseEscolhida || "").trim() || null;
+
+  const basesFiltradas = useMemo(() => {
+    const q = baseSearchQuery.trim().toLowerCase();
+    const sorted = [...bases].sort((a, b) =>
+      String(a.base || "").localeCompare(String(b.base || ""), "pt-BR", { sensitivity: "base" })
+    );
+    if (!q) return sorted;
+    return sorted.filter((b) => String(b.base || "").toLowerCase().includes(q));
+  }, [bases, baseSearchQuery]);
+
+  const fecharBasePicker = useCallback(() => {
+    setBasePickerVisible(false);
+    setBaseSearchQuery("");
+  }, []);
 
   const styles = useMemo(
     () =>
@@ -160,20 +177,54 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           color: colors.text,
           marginBottom: 12,
         },
-        baseOption: {
+        selectBtn: {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          backgroundColor: colors.inputBackground,
           borderWidth: 1,
-          borderColor: colors.border,
+          borderColor: colors.inputBorder,
+          borderRadius: 10,
+          paddingHorizontal: 12,
+          paddingVertical: 12,
+          minHeight: 46,
+        },
+        selectText: { fontSize: 15, fontWeight: "600", color: colors.text, flex: 1, marginRight: 8 },
+        selectPlaceholder: { color: colors.textSecondary, fontWeight: "500" },
+        pickerOverlay: {
+          flex: 1,
+          backgroundColor: "rgba(0,0,0,0.45)",
+          justifyContent: "flex-end",
+        },
+        pickerSheet: {
+          backgroundColor: colors.backgroundCard,
+          borderTopLeftRadius: 16,
+          borderTopRightRadius: 16,
+          padding: 20,
+          paddingBottom: 28,
+          maxHeight: "75%",
+        },
+        pickerTitle: { fontSize: 18, fontWeight: "800", color: colors.text, marginBottom: 12 },
+        pickerSearch: {
+          backgroundColor: colors.inputBackground,
+          borderWidth: 1,
+          borderColor: colors.inputBorder,
           borderRadius: 10,
           paddingHorizontal: 12,
           paddingVertical: 10,
-          marginBottom: 8,
-          backgroundColor: colors.backgroundCard,
+          color: colors.text,
+          marginBottom: 12,
         },
-        baseOptionActive: {
-          borderColor: colors.primary,
-          backgroundColor: colors.primarySoft,
+        pickerItem: {
+          paddingVertical: 14,
+          paddingHorizontal: 4,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: colors.separator,
         },
-        baseOptionText: { color: colors.text, fontWeight: "600", fontSize: 14 },
+        pickerItemActive: { backgroundColor: colors.primarySoft, borderRadius: 8 },
+        pickerItemText: { fontSize: 15, fontWeight: "600", color: colors.text },
+        pickerClose: { marginTop: 12, alignItems: "center", paddingVertical: 12 },
+        pickerCloseText: { fontSize: 15, fontWeight: "700", color: colors.primary },
         photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
         photoPreview: {
           width: 96,
@@ -311,7 +362,8 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
     setSelected(null);
     setPhotoUris([]);
     setBaseEscolhida(null);
-  }, []);
+    fecharBasePicker();
+  }, [fecharBasePicker]);
 
   const resolverCodigo = useCallback(
     async (raw: string) => {
@@ -573,18 +625,22 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
                     Não há base ativa cadastrada. Cadastre uma base antes de concluir.
                   </Text>
                 ) : (
-                  bases.map((b) => {
-                    const ativa = baseEscolhida === b.base;
-                    return (
-                      <TouchableOpacity
-                        key={b.id_base}
-                        style={[styles.baseOption, ativa && styles.baseOptionActive]}
-                        onPress={() => setBaseEscolhida(b.base)}
-                      >
-                        <Text style={styles.baseOptionText}>{b.base}</Text>
-                      </TouchableOpacity>
-                    );
-                  })
+                  <TouchableOpacity
+                    style={styles.selectBtn}
+                    onPress={() => setBasePickerVisible(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      baseEscolhida ? `Base selecionada: ${baseEscolhida}` : "Selecionar base"
+                    }
+                  >
+                    <Text
+                      style={[styles.selectText, !baseEscolhida && styles.selectPlaceholder]}
+                      numberOfLines={1}
+                    >
+                      {baseEscolhida || "Selecionar base"}
+                    </Text>
+                    <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
+                  </TouchableOpacity>
                 )}
               </View>
             ) : null}
@@ -654,6 +710,57 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           </>
         )}
       </ScrollView>
+
+      <Modal
+        visible={basePickerVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={fecharBasePicker}
+      >
+        <Pressable style={styles.pickerOverlay} onPress={fecharBasePicker}>
+          <Pressable
+            style={[styles.pickerSheet, { paddingBottom: Math.max(20, insets.bottom + 12) }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={styles.pickerTitle}>Escolher base</Text>
+            <TextInput
+              style={styles.pickerSearch}
+              placeholder="Buscar base"
+              placeholderTextColor={colors.placeholder}
+              value={baseSearchQuery}
+              onChangeText={setBaseSearchQuery}
+              autoCorrect={false}
+              autoCapitalize="characters"
+            />
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {basesFiltradas.length === 0 ? (
+                <Text style={[styles.selectPlaceholder, { paddingVertical: 16 }]}>
+                  Nenhuma base encontrada.
+                </Text>
+              ) : (
+                basesFiltradas.map((b) => {
+                  const ativa = baseEscolhida === b.base;
+                  return (
+                    <TouchableOpacity
+                      key={b.id_base}
+                      style={[styles.pickerItem, ativa && styles.pickerItemActive]}
+                      onPress={() => {
+                        setBaseEscolhida(b.base);
+                        fecharBasePicker();
+                      }}
+                    >
+                      <Text style={styles.pickerItemText}>{b.base}</Text>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+            <TouchableOpacity style={styles.pickerClose} onPress={fecharBasePicker}>
+              <Text style={styles.pickerCloseText}>Cancelar</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <Modal
         visible={scannerVisible}
