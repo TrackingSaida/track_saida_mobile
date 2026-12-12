@@ -37,6 +37,7 @@ import {
   enqueueDevolucaoCompletion,
   OutboxKindConflictError,
 } from "../../../services/outbox/deliveryOutboxService";
+import { processOutboxQueue } from "../../../services/outbox/syncEngine";
 import { alertDevolucaoFeita } from "../utils/deliveryAlerts";
 import { formatApiError } from "../../../utils/formatApiError";
 
@@ -655,9 +656,12 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           photoUris: entry.photoUris,
           recebidoPor: nome,
           baseColetada: !baseOf(entry.item) ? baseEscolhida || baseDestino || undefined : undefined,
+          deferProcess: true,
         });
         queued = queued || result.queued;
       }
+      // Um sync após o lote inteiro (evita kick perdido enquanto processing=true).
+      void processOutboxQueue();
       const destino = baseDestino || "base";
       const label =
         lote.length === 1

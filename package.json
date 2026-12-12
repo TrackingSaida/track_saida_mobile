@@ -6,6 +6,7 @@
     "postinstall": "patch-package",
     "start": "expo start",
     "start:clear": "expo start -c",
+    "start:homol": "EXPO_PUBLIC_APP_VARIANT=homol EXPO_PUBLIC_API_BASE_URL=https://rotevo-api-homol.onrender.com/api expo start -c",
     "android": "expo run:android",
     "android:homol": "cd android && EXPO_PUBLIC_APP_VARIANT=homol EXPO_PUBLIC_API_BASE_URL=https://rotevo-api-homol.onrender.com/api ./gradlew assembleHomol -PreactNativeArchitectures=x86_64",
     "ios": "expo run:ios",

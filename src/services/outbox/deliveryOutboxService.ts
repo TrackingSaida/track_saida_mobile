@@ -230,6 +230,8 @@ export async function enqueueDevolucaoCompletion(params: {
   baseColetada?: string;
   photoUris: string[];
   clientActionId?: string;
+  /** Se true, só enfileira; o caller dispara o sync (lote). */
+  deferProcess?: boolean;
 }): Promise<EnqueueCompletionResult> {
   const clientActionId = params.clientActionId || createClientActionId();
   const idSaidas = [...new Set(params.idSaidas.filter((id) => id > 0))];
@@ -255,6 +257,9 @@ export async function enqueueDevolucaoCompletion(params: {
       );
     }
     applyLocalDevolucao(idSaidas);
+    if (!params.deferProcess) {
+      void processOutboxQueue();
+    }
     return { queued: true, actionId: existing.actionId, marcacao: buildLocalRouteMarcacao() };
   }
 
@@ -289,6 +294,8 @@ export async function enqueueDevolucaoCompletion(params: {
       props: { kind: "devolucao", photo_count: photoEntries.length },
     })
   );
-  void processOutboxQueue();
+  if (!params.deferProcess) {
+    void processOutboxQueue();
+  }
   return { queued: true, actionId, marcacao: buildLocalRouteMarcacao() };
 }

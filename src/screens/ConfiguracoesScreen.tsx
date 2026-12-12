@@ -38,6 +38,7 @@ import { getNotifPrefs, patchNotifPrefs, type NotifPrefs } from "../services/pus
 import * as Clipboard from "expo-clipboard";
 import * as Updates from "expo-updates";
 import { forceOtaUpdate, otaSupportMeta } from "../services/appUpdate/forceOtaUpdate";
+import { API_BASE_URL, IS_HOMOL_APP } from "../config/api";
 
 type Props = NativeStackScreenProps<MaisStackParamList, "Configuracoes">;
 
@@ -621,8 +622,24 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
           </View>
           <View style={styles.aboutRow}>
             <Text style={styles.aboutLabel}>Ambiente</Text>
-            <Text style={styles.aboutValue}>{__DEV__ ? "Desenvolvimento" : "Produção"}</Text>
+            <Text style={styles.aboutValue}>
+              {__DEV__
+                ? IS_HOMOL_APP || API_BASE_URL.includes("homol")
+                  ? "Dev → Homol"
+                  : "Dev → Produção"
+                : IS_HOMOL_APP
+                  ? "Homol"
+                  : "Produção"}
+            </Text>
           </View>
+          {__DEV__ ? (
+            <View style={styles.aboutRow}>
+              <Text style={styles.aboutLabel}>API</Text>
+              <Text style={styles.aboutValue} selectable>
+                {API_BASE_URL}
+              </Text>
+            </View>
+          ) : null}
           {(() => {
             const meta = otaSupportMeta();
             if (!meta.channel && !meta.updateId && !meta.runtimeVersion) return null;
