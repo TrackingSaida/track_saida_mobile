@@ -828,9 +828,17 @@ async function markActionOnServer(
       if (action.kind === "entregue") {
         lastResponse = await marcarEntregue(idSaida, action.entregueBody, headers);
       } else if (action.kind === "devolucao") {
+        const recebidoPor = (action.recebidoPor || "").trim();
+        if (!recebidoPor) {
+          throw new Error("Informe o nome de quem recebeu a devolução.");
+        }
         lastResponse = await marcarDevolver(
           idSaida,
-          action.observacao ? { observacao: action.observacao } : undefined,
+          {
+            recebido_por: recebidoPor,
+            base_coletada: (action.baseColetada || "").trim() || null,
+            observacao: action.observacao || null,
+          },
           headers
         );
       } else if (action.motivoId != null) {

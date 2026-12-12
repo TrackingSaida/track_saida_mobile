@@ -293,16 +293,39 @@ export async function marcarAusente(
 
 export interface DevolverBody {
   observacao?: string | null;
+  recebido_por: string;
+  base_coletada?: string | null;
+}
+
+export interface DevolucaoBuscaItem {
+  id_saida: number;
+  codigo?: string | null;
+  codigo_exibicao?: string | null;
+  status: string;
+  status_label: string;
+  servico?: string | null;
+  base?: string | null;
+  cliente?: string | null;
+  endereco?: string | null;
+  endereco_formatado?: string | null;
+  ja_cancelado: boolean;
+}
+
+export async function buscarPacoteDevolucao(codigo: string): Promise<DevolucaoBuscaItem> {
+  const { data } = await client.get<DevolucaoBuscaItem>("/mobile/devolucao/buscar", {
+    params: { codigo },
+  });
+  return data;
 }
 
 export async function marcarDevolver(
   idSaida: number,
-  body?: DevolverBody,
+  body: DevolverBody,
   headers?: Record<string, string>
 ): Promise<MarcacaoEntregaResponse> {
   const { data } = await client.post<MarcacaoEntregaResponse>(
     `/mobile/entrega/${idSaida}/devolver`,
-    body ?? {},
+    body,
     headers ? { headers } : undefined
   );
   return data;

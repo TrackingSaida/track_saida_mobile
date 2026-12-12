@@ -55,6 +55,10 @@ export interface EntregaHistoricoItem {
   timestamp?: string | null;
   usuario_nome?: string | null;
   acao_label?: string | null;
+  motivo_ocorrencia?: string | null;
+  observacao_ocorrencia?: string | null;
+  tentativa?: number | null;
+  recebido_por?: string | null;
 }
 
 export type EntregasListInitialTab = "pendente" | "finalizadas" | "ausentes";

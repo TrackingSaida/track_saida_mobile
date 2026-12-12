@@ -76,6 +76,7 @@ function MotoboyTabs({ onLogout }: { onLogout: () => Promise<void> }) {
   const [scanOpen, setScanOpen] = useState(false);
   const showColeta = effectivePodeLerColeta(currentUser);
   const showEntrada = effectivePodeRealizarEntrada(currentUser);
+  const showDevolver = currentUser?.devolucao_sub_base_habilitada === true;
   const stackNav = useNavigation<NativeStackNavigationProp<MotoboyRootStackParamList>>();
 
   const onSelectScan = useCallback(
@@ -84,6 +85,7 @@ function MotoboyTabs({ onLogout }: { onLogout: () => Promise<void> }) {
       if (action === "insert") stackNav.navigate("Scan");
       else if (action === "deliver") stackNav.navigate("DeliverScan");
       else if (action === "entrada") stackNav.navigate("LeituraEntradas");
+      else if (action === "devolver") stackNav.navigate("DevolverPacotes");
       else stackNav.navigate("LeituraColetas");
     },
     [stackNav]
@@ -189,6 +191,7 @@ function MotoboyTabs({ onLogout }: { onLogout: () => Promise<void> }) {
         visible={scanOpen}
         showColeta={showColeta}
         showEntrada={showEntrada}
+        showDevolver={showDevolver}
         onClose={() => setScanOpen(false)}
         onSelect={onSelectScan}
       />
