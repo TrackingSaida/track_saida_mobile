@@ -16,6 +16,8 @@ type Props = {
   codigoFallback?: string;
   style?: StyleProp<ViewStyle>;
   compact?: boolean;
+  /** Logo do canal maior (ex.: card de devolução). */
+  largeLogo?: boolean;
   /** Quando informado, usa cores suaves (ex.: consulta operador) em vez do mapa sólido do motoboy. */
   statusBadgeBg?: string;
   statusBadgeFg?: string;
@@ -39,6 +41,7 @@ export default function EntregaCodigoHeader({
   codigoFallback = "—",
   style,
   compact = false,
+  largeLogo = false,
   statusBadgeBg,
   statusBadgeFg,
 }: Props) {
@@ -55,8 +58,11 @@ export default function EntregaCodigoHeader({
   const isAvulso = servicoLabel === "Avulso";
   const codigoEllipsize = isAvulso ? "tail" : "middle";
   const codigoLines = isAvulso && !compact ? 2 : 1;
+  const showStatus = Boolean(exibicao && String(exibicao).trim());
 
   const logo = servicoCanalLogo(servico);
+  const logoW = largeLogo ? 78 : compact ? 50 : 56;
+  const logoH = largeLogo ? 32 : compact ? 20 : 22;
 
   const styles = useMemo(
     () =>
@@ -70,11 +76,11 @@ export default function EntregaCodigoHeader({
           marginBottom: compact ? 0 : 0,
           flexShrink: 1,
         },
-        rightCol: { alignItems: "flex-end", maxWidth: "48%" },
+        rightCol: { alignItems: "flex-end", maxWidth: "52%" },
         badgesRow: { flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" },
         servicoBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
         servicoBadgeText: { fontSize: 11, fontWeight: "600" },
-        servicoLogo: { width: compact ? 50 : 56, height: compact ? 20 : 22 },
+        servicoLogo: { width: logoW, height: logoH },
         statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
         statusBadgeText: { fontSize: 12, color: "#fff", fontWeight: "600" },
         entradaBadge: {
@@ -89,7 +95,7 @@ export default function EntregaCodigoHeader({
         entradaBadgeText: { fontSize: 11, fontWeight: "600", color: colors.textSecondary },
         tentativaBadge: { fontSize: 11, color: colors.textSecondary, marginLeft: 4 },
       }),
-    [colors, compact]
+    [colors, compact, logoW, logoH]
   );
 
   return (
@@ -114,9 +120,11 @@ export default function EntregaCodigoHeader({
               <Text style={[styles.servicoBadgeText, { color: badgeTextColor }]}>{servicoLabel}</Text>
             </View>
           )}
-          <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
-            <Text style={[styles.statusBadgeText, { color: statusTextColor }]}>{statusLabel}</Text>
-          </View>
+          {showStatus ? (
+            <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
+              <Text style={[styles.statusBadgeText, { color: statusTextColor }]}>{statusLabel}</Text>
+            </View>
+          ) : null}
           {(tentativa ?? 1) >= 2 && (
             <Text style={styles.tentativaBadge}>{tentativa}ª tentativa</Text>
           )}

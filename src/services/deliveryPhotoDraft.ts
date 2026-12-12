@@ -295,60 +295,106 @@ export async function clearAvulsoPhotoDraft(): Promise<void> {
 }
 
 export async function saveDevolucaoPhotoDraft(draft: {
-  idSaida: number | null;
+  idSaida?: number | null;
   codigo?: string;
   photoUri?: string | null;
   photoUris?: string[];
+  items?: Array<{ idSaida: number; codigo?: string; photoUris?: string[] }>;
   recebidoPor?: string;
   baseColetada?: string | null;
 }): Promise<void> {
-  const uris = Array.isArray(draft.photoUris)
-    ? draft.photoUris.filter(Boolean).slice(0, 3)
-    : draft.photoUri
-      ? [draft.photoUri]
-      : [];
+  const items =
+    Array.isArray(draft.items) && draft.items.length
+      ? draft.items
+          .filter((it) => it && Number(it.idSaida) > 0)
+          .map((it) => ({
+            idSaida: Number(it.idSaida),
+            codigo: typeof it.codigo === "string" ? it.codigo : undefined,
+            photoUris: (Array.isArray(it.photoUris) ? it.photoUris : [])
+              .filter(Boolean)
+              .slice(0, 3),
+          }))
+      : null;
+  const first = items?.[0];
+  const uris = first
+    ? first.photoUris
+    : Array.isArray(draft.photoUris)
+      ? draft.photoUris.filter(Boolean).slice(0, 3)
+      : draft.photoUri
+        ? [draft.photoUri]
+        : [];
+  const idSaida = first?.idSaida ?? draft.idSaida ?? null;
   const payload: DevolucaoPhotoDraft = {
     kind: "devolucao",
-    idSaida: draft.idSaida,
-    codigo: draft.codigo,
+    idSaida,
+    codigo: first?.codigo ?? draft.codigo,
     photoUri: uris[0] ?? null,
     photoUris: uris,
+    items: items ?? undefined,
     recebidoPor: draft.recebidoPor,
     baseColetada: draft.baseColetada ?? null,
     updatedAt: Date.now(),
   };
   await writeJson(DEVOLUCAO_PATH, payload);
   await consumeMatchingPending(
-    { kind: "devolucao", idSaida: draft.idSaida },
-    uris.length > 0
+    { kind: "devolucao", idSaida },
+    (items ?? []).some((it) => it.photoUris.length > 0) || uris.length > 0
   );
 }
 
 export async function loadDevolucaoPhotoDraft(): Promise<DevolucaoPhotoDraft | null> {
   const parsed = await readJson<Partial<DevolucaoPhotoDraft>>(DEVOLUCAO_PATH);
   if (!parsed) return null;
+
+  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+  const items: NonNullable<DevolucaoPhotoDraft["items"]> = [];
+  for (const raw of rawItems) {
+    const idSaida = typeof raw?.idSaida === "number" ? raw.idSaida : null;
+    if (!idSaida) continue;
+    const rawUris = Array.isArray(raw.photoUris)
+      ? raw.photoUris.filter((u): u is string => typeof u === "string" && !!u)
+      : [];
+    items.push({
+      idSaida,
+      codigo: typeof raw.codigo === "string" ? raw.codigo : undefined,
+      photoUris: await existingUris(rawUris.slice(0, 3)),
+    });
+  }
+
   const rawUris = Array.isArray(parsed.photoUris)
     ? parsed.photoUris.filter((u): u is string => typeof u === "string" && !!u)
     : typeof parsed.photoUri === "string" && parsed.photoUri
       ? [parsed.photoUri]
       : [];
   const photoUris = await existingUris(rawUris.slice(0, 3));
-  let photoUri = photoUris[0] ?? null;
-  const idSaida = typeof parsed.idSaida === "number" ? parsed.idSaida : null;
+  let photoUri: string | null = photoUris[0] ?? null;
+  const idSaida = typeof parsed.idSaida === "number" ? parsed.idSaida : items[0]?.idSaida ?? null;
   const pending = await loadPendingCaptureRecord();
   if (
     photoUris.length === 0 &&
+    items.every((it) => it.photoUris.length === 0) &&
     pendingCaptureMatchesScope(pending, { kind: "devolucao", idSaida })
   ) {
-    photoUri = pending?.uri ?? null;
-    if (photoUri) photoUris.push(photoUri);
+    const pendingUri = pending?.uri?.trim() || "";
+    if (pendingUri) {
+      photoUri = pendingUri;
+      photoUris.push(pendingUri);
+    }
+  }
+  if (!items.length && idSaida && photoUris.length) {
+    items.push({
+      idSaida,
+      codigo: typeof parsed.codigo === "string" ? parsed.codigo : undefined,
+      photoUris,
+    });
   }
   return {
     kind: "devolucao",
     idSaida,
     codigo: typeof parsed.codigo === "string" ? parsed.codigo : undefined,
     photoUri,
-    photoUris,
+    photoUris: items[0]?.photoUris ?? photoUris,
+    items: items.length ? items : undefined,
     recebidoPor: typeof parsed.recebidoPor === "string" ? parsed.recebidoPor : undefined,
     baseColetada:
       typeof parsed.baseColetada === "string" ? parsed.baseColetada : parsed.baseColetada ?? null,

@@ -109,13 +109,21 @@ export type AvulsoPhotoDraft = {
   updatedAt: number;
 };
 
+export type DevolucaoPhotoDraftItem = {
+  idSaida: number;
+  codigo?: string;
+  photoUris: string[];
+};
+
 export type DevolucaoPhotoDraft = {
   kind: "devolucao";
   idSaida: number | null;
   codigo?: string;
-  /** Legado: uma foto. Preferir `photoUris`. */
+  /** Legado: uma foto. Preferir `photoUris` / `items`. */
   photoUri: string | null;
   photoUris?: string[];
+  /** Lote: um item por pacote (fotos isoladas). */
+  items?: DevolucaoPhotoDraftItem[];
   recebidoPor?: string;
   baseColetada?: string | null;
   updatedAt: number;
