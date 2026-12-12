@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  Alert,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -14,7 +15,14 @@ import ScreenHeaderBar from "../../../components/ScreenHeaderBar";
 import { useThemeColors } from "../../../theme/colors";
 import { space } from "../../../theme/spacing";
 import type { MaisStackParamList } from "../../../screens/MaisScreen";
-import { listAvisos, type AvisoItem } from "../api";
+import {
+  avisoItemKey,
+  isComunicadoKind,
+  kindLabel,
+  listAvisos,
+  marcarItemLido,
+  type AvisoItem,
+} from "../api";
 import { useAvisosUnreadStore } from "../../../store/avisosUnreadStore";
 import { useAvisosCacheStore } from "../../../store/avisosCacheStore";
 import { usePedidosRecusadosStore } from "../../../store/pedidosRecusadosStore";
@@ -40,14 +48,16 @@ export default function AvisosScreen({ navigation }: Props) {
     try {
       const rows = await listAvisos();
       const cached = useAvisosCacheStore.getState().list();
-      const byId = new Map<number, AvisoItem>();
-      for (const row of cached) byId.set(row.id, row);
+      const byKey = new Map<string, AvisoItem>();
+      for (const row of cached) byKey.set(avisoItemKey(row), row);
       for (const row of rows) {
-        byId.set(row.id, row);
-        useAvisosCacheStore.getState().upsert(row);
+        byKey.set(avisoItemKey(row), row);
+        if (isComunicadoKind(row.kind) && (row.source || "aviso") === "aviso") {
+          useAvisosCacheStore.getState().upsert(row);
+        }
       }
       setItems(
-        [...byId.values()].sort((a, b) => {
+        [...byKey.values()].sort((a, b) => {
           const ta = a.criado_em || "";
           const tb = b.criado_em || "";
           if (ta !== tb) return tb.localeCompare(ta);
@@ -93,15 +103,21 @@ export default function AvisosScreen({ navigation }: Props) {
         },
         unread: { borderColor: colors.primary, borderWidth: 2 },
         title: { fontSize: 16, fontWeight: "800", color: colors.text },
-        badge: {
-          alignSelf: "flex-start",
-          marginTop: 6,
+        kindRow: { flexDirection: "row", alignItems: "center", marginTop: 6, gap: 6 },
+        kindBadge: {
+          paddingHorizontal: 8,
+          paddingVertical: 2,
+          borderRadius: 8,
+          backgroundColor: colors.primarySoft,
+        },
+        kindText: { fontSize: 11, fontWeight: "800", color: colors.primary },
+        urgentBadge: {
           paddingHorizontal: 8,
           paddingVertical: 2,
           borderRadius: 8,
           backgroundColor: "#FEE2E2",
         },
-        badgeText: { fontSize: 11, fontWeight: "800", color: "#B91C1C" },
+        urgentText: { fontSize: 11, fontWeight: "800", color: "#B91C1C" },
         preview: { marginTop: 8, color: colors.textSecondary, fontSize: 14 },
         empty: { textAlign: "center", color: colors.textSecondary, marginTop: 40 },
         faixaRecusado: {
@@ -127,6 +143,57 @@ export default function AvisosScreen({ navigation }: Props) {
     });
   };
 
+  const onPressItem = async (item: AvisoItem) => {
+    if (!item.lido) {
+      try {
+        await marcarItemLido(item);
+        setItems((prev) =>
+          prev.map((row) =>
+            avisoItemKey(row) === avisoItemKey(item) ? { ...row, lido: true } : row
+          )
+        );
+        void refreshUnread({ playOnIncrease: false });
+      } catch {
+        // segue a navegação mesmo se mark-read falhar
+      }
+    }
+
+    if (isComunicadoKind(item.kind)) {
+      const avisoId =
+        (item.source || "aviso") === "aviso"
+          ? item.id
+          : item.ref_id != null
+            ? Number(item.ref_id)
+            : item.id;
+      navigation.navigate("AvisoDetail", {
+        avisoId,
+        titulo: item.titulo,
+        mensagem: item.mensagem,
+        prioridade: item.prioridade,
+      });
+      return;
+    }
+
+    const kind = item.kind || "";
+    if (kind === "rota_pedido_entrou" || kind === "rota_pedido_saiu") {
+      const root = navigation.getParent()?.getParent() as
+        | { navigate: (a: string, b?: object) => void }
+        | undefined;
+      root?.navigate("RotaCargaHistorico");
+      return;
+    }
+    if (kind === "pacotes_atribuidos" || kind === "pacote_removido_carga") {
+      const tabNav = navigation.getParent()?.getParent();
+      (tabNav as { navigate: (a: string, b?: object) => void } | undefined)?.navigate("Entregas", {
+        initialTab: "pendente",
+        todosPendentes: true,
+      });
+      return;
+    }
+
+    Alert.alert(item.titulo, item.mensagem);
+  };
+
   return (
     <View style={styles.container}>
       <ScreenHeaderBar title="Avisos" onBack={() => navigation.goBack()} />
@@ -135,7 +202,7 @@ export default function AvisosScreen({ navigation }: Props) {
       ) : (
         <FlatList
           data={items}
-          keyExtractor={(item) => String(item.id)}
+          keyExtractor={(item) => avisoItemKey(item)}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} />}
           ListHeaderComponent={
             mostrarFaixaRecusados ? (
@@ -157,21 +224,19 @@ export default function AvisosScreen({ navigation }: Props) {
           renderItem={({ item }) => (
             <TouchableOpacity
               style={[styles.card, !item.lido && styles.unread]}
-              onPress={() =>
-                navigation.navigate("AvisoDetail", {
-                  avisoId: item.id,
-                  titulo: item.titulo,
-                  mensagem: item.mensagem,
-                  prioridade: item.prioridade,
-                })
-              }
+              onPress={() => void onPressItem(item)}
             >
               <Text style={styles.title}>{item.titulo}</Text>
-              {item.prioridade === "urgente" ? (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>URGENTE</Text>
+              <View style={styles.kindRow}>
+                <View style={styles.kindBadge}>
+                  <Text style={styles.kindText}>{kindLabel(item.kind)}</Text>
                 </View>
-              ) : null}
+                {item.prioridade === "urgente" ? (
+                  <View style={styles.urgentBadge}>
+                    <Text style={styles.urgentText}>URGENTE</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text style={styles.preview} numberOfLines={2}>
                 {item.mensagem}
               </Text>

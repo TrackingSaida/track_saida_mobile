@@ -1,5 +1,17 @@
 import { apiClient } from "../../services/apiClient";
 
+export type AvisoKind =
+  | "aviso_base"
+  | "aviso_urgente"
+  | "transferencia_aceita"
+  | "transferencia_recusada"
+  | "transferencia_cancelada"
+  | "rota_pedido_entrou"
+  | "rota_pedido_saiu"
+  | "pacotes_atribuidos"
+  | "pacote_removido_carga"
+  | string;
+
 export type AvisoItem = {
   id: number;
   titulo: string;
@@ -8,6 +20,13 @@ export type AvisoItem = {
   criado_em?: string | null;
   lido: boolean;
   lido_em?: string | null;
+  kind?: AvisoKind;
+  source?: "inbox" | "aviso" | string;
+  codigo?: string | null;
+  id_saida?: number | null;
+  peer_nome?: string | null;
+  ref_tipo?: string | null;
+  ref_id?: number | null;
 };
 
 export type AvisoAdminOut = {
@@ -20,9 +39,42 @@ export type AvisoAdminOut = {
   destinatarios_count: number;
 };
 
+export function avisoItemKey(item: Pick<AvisoItem, "id" | "source">): string {
+  return `${item.source || "aviso"}:${item.id}`;
+}
+
+export function kindLabel(kind?: string | null): string {
+  switch (kind) {
+    case "aviso_urgente":
+    case "aviso_base":
+      return "Comunicado";
+    case "transferencia_aceita":
+    case "transferencia_recusada":
+    case "transferencia_cancelada":
+      return "Transferência";
+    case "rota_pedido_entrou":
+    case "rota_pedido_saiu":
+      return "Carga";
+    case "pacotes_atribuidos":
+    case "pacote_removido_carga":
+      return "Pacote";
+    default:
+      return "Aviso";
+  }
+}
+
+export function isComunicadoKind(kind?: string | null): boolean {
+  return kind === "aviso_base" || kind === "aviso_urgente" || !kind;
+}
+
 export async function listAvisos(): Promise<AvisoItem[]> {
   const { data } = await apiClient.get<AvisoItem[]>("/mobile/avisos");
   return data || [];
+}
+
+export async function getAvisosUnreadCount(): Promise<number> {
+  const { data } = await apiClient.get<{ unread_count: number }>("/mobile/avisos/unread-count");
+  return Number(data?.unread_count || 0);
 }
 
 export async function listUrgentesPendentes(): Promise<AvisoItem[]> {
@@ -37,6 +89,18 @@ export async function getAviso(id: number): Promise<AvisoItem> {
 
 export async function marcarAvisoLido(id: number): Promise<void> {
   await apiClient.post(`/mobile/avisos/${id}/lido`);
+}
+
+export async function marcarInboxLido(id: number): Promise<void> {
+  await apiClient.post(`/mobile/avisos/inbox/${id}/lido`);
+}
+
+export async function marcarItemLido(item: AvisoItem): Promise<void> {
+  if ((item.source || "aviso") === "inbox") {
+    await marcarInboxLido(item.id);
+    return;
+  }
+  await marcarAvisoLido(item.id);
 }
 
 export async function criarAviso(payload: {

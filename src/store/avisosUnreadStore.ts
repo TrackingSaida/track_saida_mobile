@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { listAvisos } from "../features/avisos/api";
+import { getAvisosUnreadCount } from "../features/avisos/api";
 import { playSound } from "../utils/sound";
 import { usePedidosRecusadosStore } from "./pedidosRecusadosStore";
 
@@ -16,8 +16,7 @@ export const useAvisosUnreadStore = create<AvisosUnreadState>((set, get) => ({
   refresh: async (opts) => {
     const playOnIncrease = opts?.playOnIncrease !== false;
     try {
-      const items = await listAvisos();
-      const next = items.filter((i) => !i.lido).length;
+      const next = await getAvisosUnreadCount();
       const prev = get().unreadCount;
       const hydrated = get().hydrated;
       set({ unreadCount: next, hydrated: true });
