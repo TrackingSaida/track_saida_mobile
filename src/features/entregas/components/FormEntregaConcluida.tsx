@@ -39,6 +39,8 @@ import {
   canConfirmWithPhotos,
 } from "../utils/photoValidationUtils";
 import { unionCamposObrigatorios } from "../utils/camposObrigatoriosUtils";
+import { useAuthStore } from "../../../store/authStore";
+import { effectiveFotoComprovanteObrigatoria } from "../../../utils/role";
 
 const TIPOS_RECEBEDOR = ["Comprador", "Familiar", "Vizinho", "Porteiro", "Outro"] as const;
 const TIPOS_DOCUMENTO = ["RG", "CPF"] as const;
@@ -266,16 +268,18 @@ export default function FormEntregaConcluida({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keys acima
   }, [visible, idSaida, requiredFieldsKey, uploadTargetsKey]);
 
-  const required = useMemo(
-    () => new Set(resolvedRequiredFields.map((f) => String(f || "").trim().toLowerCase())),
-    [resolvedRequiredFields]
-  );
+  const currentUser = useAuthStore((s) => s.currentUser);
+  const required = useMemo(() => {
+    const raw = resolvedRequiredFields.map((f) => String(f || "").trim().toLowerCase());
+    const fotoOn = effectiveFotoComprovanteObrigatoria(currentUser, raw);
+    return new Set(fotoOn ? raw : raw.filter((f) => f !== "foto"));
+  }, [resolvedRequiredFields, currentUser]);
   const requiredLabels = useMemo(
     () =>
-      resolvedRequiredFields
-        .map((f) => labelCampo(String(f || "").trim().toLowerCase() as CampoKey))
+      [...required]
+        .map((f) => labelCampo(f as CampoKey))
         .filter(Boolean),
-    [resolvedRequiredFields]
+    [required]
   );
   const hasRequiredRules = required.size > 0;
 
@@ -379,7 +383,7 @@ export default function FormEntregaConcluida({
     );
   }, [visible, draftReady, idSaida, photos, tipoRecebedor, nomeRecebedor, tipoDocumento, numeroDocumento, observacao]);
 
-  const fotoObrigatoria = required.has("foto");
+  const fotoObrigatoria = effectiveFotoComprovanteObrigatoria(currentUser, resolvedRequiredFields);
 
   useEffect(() => {
     if (photos.length > 0) clearMissing("foto");

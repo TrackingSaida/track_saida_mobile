@@ -34,6 +34,11 @@ export function isAdminOperadorRole(role: number | undefined): boolean {
   return r === 0 || r === 1 || r === 2;
 }
 
+/** Baixa/ocorrência no mobile por operação (root/admin/operador; sem coletador). */
+export function isStaffEntregaRole(role: number | undefined): boolean {
+  return isAdminOperadorRole(role);
+}
+
 /**
  * Leitura de saídas / consulta: staff (0–3) sempre pode na UI; motoboy segue flag do token.
  */
@@ -128,18 +133,30 @@ export function effectivePodeCriarAvulsoSaida(claims: JwtClaims | null | undefin
 export type AvulsoExigeFotoMotoboy = { avulso_exige_foto?: boolean } | null | undefined;
 
 /**
- * Foto obrigatória no avulso: motoboy segue JWT; staff (não root/admin) segue flag do motoboy selecionado.
- * Root/admin (0/1) nunca têm obrigação.
+ * Foto obrigatória no avulso: só motoboy (JWT/global).
+ * Root/admin/operador: opcional (nunca bloqueia).
  */
 export function effectiveAvulsoExigeFoto(
   claims: JwtClaims | null | undefined,
-  selectedMotoboy?: AvulsoExigeFotoMotoboy
+  _selectedMotoboy?: AvulsoExigeFotoMotoboy
 ): boolean {
   if (!claims) return false;
   const r = asRole(claims.role);
-  if (isAdminRole(r)) return false;
-  if (isStaffOperacaoRole(r)) return asExplicitTrue(selectedMotoboy?.avulso_exige_foto);
+  // Staff de operação (0–2) e coletador (3): nunca bloqueia por falta de foto.
+  if (isStaffOperacaoRole(r)) return false;
   if (isMotoboyRole(r)) return asExplicitTrue(claims.avulso_exige_foto);
+  return false;
+}
+
+/** Foto/comprovante na conclusão (entregue/ausente): obrigatória só para motoboy. */
+export function effectiveFotoComprovanteObrigatoria(
+  claims: JwtClaims | null | undefined,
+  requiredCampos: Iterable<string> | null | undefined
+): boolean {
+  if (!claims || !isMotoboyRole(asRole(claims.role))) return false;
+  for (const raw of requiredCampos || []) {
+    if (String(raw || "").trim().toLowerCase() === "foto") return true;
+  }
   return false;
 }
 

@@ -37,6 +37,8 @@ import {
 } from "../../../services/deliveryPhotoDraft";
 import { canConfirmWithPhotos } from "../utils/photoValidationUtils";
 import { unionCamposObrigatorios } from "../utils/camposObrigatoriosUtils";
+import { useAuthStore } from "../../../store/authStore";
+import { effectiveFotoComprovanteObrigatoria } from "../../../utils/role";
 
 const CAMPO_LABEL: Record<string, string> = {
   foto: "Foto",
@@ -156,11 +158,13 @@ export default function FormAusenteModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keys estáveis
   }, [visible, requiredFieldsKey, uploadTargetsKey]);
 
-  const required = useMemo(
-    () => new Set(resolvedRequiredFields.map((f) => String(f || "").trim().toLowerCase())),
-    [resolvedRequiredFields]
-  );
-  const fotoObrigatoria = required.has("foto");
+  const currentUser = useAuthStore((s) => s.currentUser);
+  const required = useMemo(() => {
+    const raw = resolvedRequiredFields.map((f) => String(f || "").trim().toLowerCase());
+    const fotoOn = effectiveFotoComprovanteObrigatoria(currentUser, raw);
+    return new Set(fotoOn ? raw : raw.filter((f) => f !== "foto"));
+  }, [resolvedRequiredFields, currentUser]);
+  const fotoObrigatoria = effectiveFotoComprovanteObrigatoria(currentUser, resolvedRequiredFields);
 
   useEffect(() => {
     if (!visible) {
