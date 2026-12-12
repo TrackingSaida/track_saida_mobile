@@ -151,9 +151,9 @@ export default function StaffInicioScreen({ navigation }: Props) {
         <MenuSection label="Ações rápidas">
           {mostrarDevolver ? (
             <PressableMenuRow
+              compact
               icon="return-down-back-outline"
               title="Devolver pacotes"
-              subtitle="Para a base coletada"
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 navigation.navigate("DevolverPacotes");
@@ -162,21 +162,11 @@ export default function StaffInicioScreen({ navigation }: Props) {
               iconSoftBg={colors.primarySoft}
             />
           ) : null}
-          {mostrarEntrada ? (
-            <PressableMenuRow
-              icon="enter-outline"
-              title="Registrar entrada"
-              subtitle="Entrada na base"
-              onPress={() => goOperacao("LeituraEntradas")}
-              iconColor={colors.primary}
-              iconSoftBg={colors.primarySoft}
-            />
-          ) : null}
           {mostrarColeta ? (
             <PressableMenuRow
+              compact
               icon="layers-outline"
               title="Registrar coleta"
-              subtitle="Pacotes coletados"
               onPress={() => goOperacao("LeituraColetas")}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}
@@ -184,18 +174,28 @@ export default function StaffInicioScreen({ navigation }: Props) {
           ) : null}
           {mostrarColeta ? (
             <PressableMenuRow
+              compact
               icon="list-outline"
               title="Consultar coletas"
-              subtitle="Pendentes e andamento"
               onPress={() => goOperacao("ConsultarColetas")}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}
             />
           ) : null}
+          {mostrarEntrada ? (
+            <PressableMenuRow
+              compact
+              icon="enter-outline"
+              title="Registrar entrada"
+              onPress={() => goOperacao("LeituraEntradas")}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+            />
+          ) : null}
           <PressableMenuRow
+            compact
             icon="scan-outline"
             title="Registrar saída"
-            subtitle="Pacotes para motoboy"
             onPress={() => goOperacao("LeituraSaidas")}
             iconColor={colors.primary}
             iconSoftBg={colors.primarySoft}
@@ -203,9 +203,9 @@ export default function StaffInicioScreen({ navigation }: Props) {
           />
           {mostrarConferencia ? (
             <PressableMenuRow
+              compact
               icon="checkmark-done-outline"
               title="Conferir pacotes"
-              subtitle="Pendentes e concluídos"
               onPress={() => goOperacao("ConferenciaSaida")}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}

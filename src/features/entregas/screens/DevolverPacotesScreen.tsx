@@ -44,6 +44,19 @@ type Props = {
 
 const MAX_FOTOS = 3;
 
+function isPacoteEntregue(item: Pick<DevolucaoBuscaItem, "status" | "status_label">): boolean {
+  const statusNorm = String(item.status || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "_");
+  return (
+    statusNorm === "ENTREGUE" ||
+    String(item.status_label || "")
+      .trim()
+      .toLowerCase() === "entregue"
+  );
+}
+
 export default function DevolverPacotesScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -318,6 +331,12 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
         if (!(found.base || "").trim() && bases.length === 0) {
           void carregarBases();
         }
+        if (isPacoteEntregue(found)) {
+          Alert.alert(
+            "Pacote já entregue",
+            "Ao devolver, o pedido será cancelado e a devolução será registrada na base coletada."
+          );
+        }
       } catch (e) {
         Alert.alert(
           "Não encontrado",
@@ -407,6 +426,22 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       Alert.alert("Base", "Não há base ativa cadastrada para receber a devolução.");
       return;
     }
+
+    if (isPacoteEntregue(selected)) {
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Alert.alert(
+          "Pacote já entregue",
+          "Este pacote está como Entregue. A devolução cancela o pedido e registra a devolução à base coletada. Deseja continuar?",
+          [
+            { text: "Cancelar", style: "cancel", onPress: () => resolve(false) },
+            { text: "Confirmar devolução", style: "destructive", onPress: () => resolve(true) },
+          ],
+          { cancelable: true, onDismiss: () => resolve(false) }
+        );
+      });
+      if (!confirmed) return;
+    }
+
     setSubmitting(true);
     try {
       const result = await enqueueDevolucaoCompletion({
