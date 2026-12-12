@@ -18,6 +18,7 @@ import type { BarcodeScanningResult } from "expo-camera";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
 import { useThemeColors } from "../../../theme/colors";
+import type { ThemeColors } from "../../../theme/colors";
 import ScreenHeaderBar from "../../../components/ScreenHeaderBar";
 import EntregaCodigoHeader from "../components/EntregaCodigoHeader";
 import { useScannerTorch } from "../hooks/useScannerTorch";
@@ -45,6 +46,11 @@ type Props = {
 
 const MAX_FOTOS = 3;
 
+type DevolucaoLoteItem = {
+  item: DevolucaoBuscaItem;
+  photoUris: string[];
+};
+
 function isPacoteEntregue(item: Pick<DevolucaoBuscaItem, "status" | "status_label">): boolean {
   const statusNorm = String(item.status || "")
     .trim()
@@ -58,6 +64,29 @@ function isPacoteEntregue(item: Pick<DevolucaoBuscaItem, "status" | "status_labe
   );
 }
 
+function baseOf(item: Pick<DevolucaoBuscaItem, "base">): string {
+  return String(item.base || "").trim();
+}
+
+function statusBadgeColors(
+  label: string,
+  colors: ThemeColors
+): { bg: string; fg: string } {
+  const s = String(label || "")
+    .trim()
+    .toLowerCase();
+  if (s.includes("entregue")) return { bg: colors.success, fg: "#fff" };
+  if (s.includes("cancelado")) return { bg: colors.danger, fg: "#fff" };
+  if (s.includes("ausente") || s.includes("ocorrência") || s.includes("ocorrencia")) {
+    return { bg: colors.warning, fg: "#333" };
+  }
+  if (s.includes("aguardando") || s.includes("confirma")) {
+    return { bg: colors.warning + "33", fg: "#8a6d00" };
+  }
+  if (s.includes("rota") || s.includes("saiu")) return { bg: colors.primary, fg: "#fff" };
+  return { bg: colors.primarySoft, fg: colors.primary };
+}
+
 export default function DevolverPacotesScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -67,21 +96,23 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
   const [searchQuery, setSearchQuery] = useState("");
   const [scannerVisible, setScannerVisible] = useState(false);
   const [resolving, setResolving] = useState(false);
-  const [selected, setSelected] = useState<DevolucaoBuscaItem | null>(null);
+  const [lote, setLote] = useState<DevolucaoLoteItem[]>([]);
   const [recebidoPor, setRecebidoPor] = useState("");
-  const [photoUris, setPhotoUris] = useState<string[]>([]);
   const [bases, setBases] = useState<BaseItem[]>([]);
   const [basesLoading, setBasesLoading] = useState(false);
   const [baseEscolhida, setBaseEscolhida] = useState<string | null>(null);
   const [basePickerVisible, setBasePickerVisible] = useState(false);
   const [baseSearchQuery, setBaseSearchQuery] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [takingPhoto, setTakingPhoto] = useState(false);
+  const [takingPhotoForId, setTakingPhotoForId] = useState<number | null>(null);
   const photoCaptureActive = usePhotoCaptureStore((s) => s.hardwareBusy);
   const torch = useScannerTorch(scannerVisible && !!cameraPermission?.granted && !photoCaptureActive);
 
-  const precisaEscolherBase = Boolean(selected && !(selected.base || "").trim());
-  const baseDestino = (selected?.base || "").trim() || (baseEscolhida || "").trim() || null;
+  const algumaComBase = lote.some((e) => Boolean(baseOf(e.item)));
+  const precisaEscolherBase = lote.length > 0 && !algumaComBase;
+  const baseLote =
+    lote.map((e) => baseOf(e.item)).find(Boolean) || (baseEscolhida || "").trim() || null;
+  const baseDestino = baseLote;
 
   const basesFiltradas = useMemo(() => {
     const q = baseSearchQuery.trim().toLowerCase();
@@ -101,7 +132,6 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
     () =>
       StyleSheet.create({
         container: { flex: 1, backgroundColor: colors.background },
-        centered: { justifyContent: "center", alignItems: "center", padding: 24 },
         hint: {
           color: colors.textSecondary,
           fontSize: 14,
@@ -144,6 +174,13 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
         },
         content: { paddingHorizontal: 16, paddingBottom: 32 },
         emptyText: { color: colors.textSecondary, textAlign: "center", marginTop: 24 },
+        sectionTitle: {
+          fontSize: 13,
+          fontWeight: "700",
+          color: colors.textSecondary,
+          marginBottom: 8,
+          letterSpacing: 0.2,
+        },
         card: {
           backgroundColor: colors.backgroundCard,
           borderRadius: 14,
@@ -158,9 +195,38 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           color: colors.textSecondary,
           marginBottom: 8,
         },
-        cliente: { marginTop: 8, color: colors.text, fontSize: 14, fontWeight: "600" },
+        cardHeaderRow: {
+          flexDirection: "row",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 8,
+        },
+        cardHeaderMain: { flex: 1, minWidth: 0 },
+        removeBtn: {
+          width: 36,
+          height: 36,
+          borderRadius: 18,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: colors.chipBackground,
+        },
+        cliente: { marginTop: 8, color: colors.text, fontSize: 14, fontWeight: "700" },
         endereco: { marginTop: 4, color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
-        meta: { marginTop: 6, color: colors.textSecondary, fontSize: 13 },
+        metaRow: {
+          marginTop: 10,
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "center",
+        },
+        metaPill: {
+          paddingHorizontal: 10,
+          paddingVertical: 5,
+          borderRadius: 8,
+          backgroundColor: colors.chipBackground,
+        },
+        metaPillText: { fontSize: 12, fontWeight: "700", color: colors.textSecondary },
+        metaPillStrong: { color: colors.text },
         label: {
           fontSize: 13,
           fontWeight: "700",
@@ -225,10 +291,10 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
         pickerItemText: { fontSize: 15, fontWeight: "600", color: colors.text },
         pickerClose: { marginTop: 12, alignItems: "center", paddingVertical: 12 },
         pickerCloseText: { fontSize: 15, fontWeight: "700", color: colors.primary },
-        photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+        photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10, marginBottom: 8 },
         photoPreview: {
-          width: 96,
-          height: 96,
+          width: 84,
+          height: 84,
           borderRadius: 10,
           backgroundColor: colors.chipBackground,
         },
@@ -243,8 +309,9 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           alignItems: "center",
           justifyContent: "center",
         },
+        photoHint: { marginTop: 6, fontSize: 12, color: colors.danger, fontWeight: "600" },
         secondaryBtn: {
-          minHeight: 46,
+          minHeight: 44,
           borderRadius: 10,
           borderWidth: 1,
           borderColor: colors.primary,
@@ -252,9 +319,9 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           justifyContent: "center",
           flexDirection: "row",
           gap: 8,
-          marginBottom: 10,
+          marginTop: 4,
         },
-        secondaryBtnText: { color: colors.primary, fontWeight: "700", fontSize: 15 },
+        secondaryBtnText: { color: colors.primary, fontWeight: "700", fontSize: 14 },
         primaryBtn: {
           minHeight: 48,
           borderRadius: 10,
@@ -263,16 +330,17 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           justifyContent: "center",
           flexDirection: "row",
           gap: 8,
+          marginTop: 4,
         },
         primaryBtnDisabled: { opacity: 0.45 },
         primaryBtnText: { color: colors.primaryContrast, fontWeight: "800", fontSize: 16 },
-        clearBtn: {
+        clearAllBtn: {
           alignSelf: "flex-start",
-          marginTop: 8,
+          marginBottom: 8,
           paddingVertical: 6,
           paddingHorizontal: 2,
         },
-        clearBtnText: { color: colors.textSecondary, fontSize: 13, fontWeight: "600" },
+        clearAllText: { color: colors.textSecondary, fontSize: 13, fontWeight: "600" },
         scannerHeader: {
           position: "absolute",
           top: 0,
@@ -317,6 +385,24 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
     }, [carregarBases])
   );
 
+  const persistDraft = useCallback(
+    (nextLote: DevolucaoLoteItem[], nextRecebido: string, nextBase: string | null) => {
+      void saveDevolucaoPhotoDraft({
+        items: nextLote.map((e) => ({
+          idSaida: e.item.id_saida,
+          codigo: e.item.codigo ?? undefined,
+          photoUris: e.photoUris,
+        })),
+        idSaida: nextLote[0]?.item.id_saida ?? null,
+        codigo: nextLote[0]?.item.codigo ?? undefined,
+        photoUris: nextLote[0]?.photoUris ?? [],
+        recebidoPor: nextRecebido,
+        baseColetada: nextBase,
+      });
+    },
+    []
+  );
+
   const draftHydratedRef = useRef(false);
   useEffect(() => {
     if (draftHydratedRef.current) return;
@@ -327,20 +413,30 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       if (cancelled || !draft) return;
       if (draft.recebidoPor) setRecebidoPor(draft.recebidoPor);
       if (draft.baseColetada) setBaseEscolhida(draft.baseColetada);
-      const uris = draft.photoUris?.length
-        ? draft.photoUris
-        : draft.photoUri
-          ? [draft.photoUri]
-          : [];
-      if (uris.length) setPhotoUris(uris);
-      if (draft.codigo) {
+      const draftItems = [
+        ...(Array.isArray(draft.items) ? draft.items : []),
+      ];
+      if (!draftItems.length && draft.idSaida && draft.codigo) {
+        draftItems.push({
+          idSaida: draft.idSaida,
+          codigo: draft.codigo,
+          photoUris: draft.photoUris ?? [],
+        });
+      }
+      if (!draftItems.length) return;
+      const restored: DevolucaoLoteItem[] = [];
+      for (const di of draftItems) {
         try {
-          const found = await buscarPacoteDevolucao(draft.codigo);
-          if (!cancelled) setSelected(found);
+          const codigo = String(di.codigo || "").trim();
+          if (!codigo) continue;
+          const found = await buscarPacoteDevolucao(codigo);
+          if (cancelled) return;
+          restored.push({ item: found, photoUris: di.photoUris || [] });
         } catch {
-          /* rascunho sem pacote válido — usuário busca de novo */
+          /* rascunho parcial */
         }
       }
+      if (!cancelled && restored.length) setLote(restored);
     })();
     return () => {
       cancelled = true;
@@ -348,22 +444,59 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!selected && photoUris.length === 0 && !recebidoPor && !baseEscolhida) return;
-    void saveDevolucaoPhotoDraft({
-      idSaida: selected?.id_saida ?? null,
-      codigo: selected?.codigo ?? undefined,
-      photoUris,
-      recebidoPor,
-      baseColetada: baseEscolhida,
-    });
-  }, [selected, photoUris, recebidoPor, baseEscolhida]);
+    if (lote.length === 0 && !recebidoPor && !baseEscolhida) return;
+    persistDraft(lote, recebidoPor, baseEscolhida);
+  }, [lote, recebidoPor, baseEscolhida, persistDraft]);
 
-  const limparSelecao = useCallback(() => {
-    setSelected(null);
-    setPhotoUris([]);
+  const limparLote = useCallback(() => {
+    setLote([]);
     setBaseEscolhida(null);
     fecharBasePicker();
+    void clearDevolucaoPhotoDraft();
   }, [fecharBasePicker]);
+
+  const removerPacote = useCallback((idSaida: number) => {
+    setLote((prev) => {
+      const next = prev.filter((e) => e.item.id_saida !== idSaida);
+      if (next.length === 0) setBaseEscolhida(null);
+      return next;
+    });
+  }, []);
+
+  const podeAdicionar = useCallback(
+    (found: DevolucaoBuscaItem): { ok: true } | { ok: false; message: string } => {
+      if (lote.some((e) => e.item.id_saida === found.id_saida)) {
+        return { ok: false, message: "Este pacote já está na lista de devolução." };
+      }
+      if (lote.length === 0) return { ok: true };
+
+      const foundBase = baseOf(found);
+      const loteBases = [
+        ...new Set(lote.map((e) => baseOf(e.item)).filter(Boolean)),
+      ];
+      const escolhida = (baseEscolhida || "").trim();
+
+      if (loteBases.length === 0) {
+        if (foundBase && escolhida && foundBase !== escolhida) {
+          return {
+            ok: false,
+            message: `Só é possível devolver pacotes da mesma base (${escolhida}).`,
+          };
+        }
+        return { ok: true };
+      }
+
+      const baseUnica = loteBases[0];
+      if (foundBase && foundBase !== baseUnica) {
+        return {
+          ok: false,
+          message: `Só é possível devolver pacotes da mesma base (${baseUnica}).`,
+        };
+      }
+      return { ok: true };
+    },
+    [lote, baseEscolhida]
+  );
 
   const resolverCodigo = useCallback(
     async (raw: string) => {
@@ -376,11 +509,14 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       setResolving(true);
       try {
         const found = await buscarPacoteDevolucao(codigo);
-        setSelected(found);
+        const check = podeAdicionar(found);
+        if (!check.ok) {
+          Alert.alert("Pacote", check.message);
+          return;
+        }
+        setLote((prev) => [...prev, { item: found, photoUris: [] }]);
         setSearchQuery("");
-        setPhotoUris([]);
-        setBaseEscolhida(null);
-        if (!(found.base || "").trim() && bases.length === 0) {
+        if (!baseOf(found) && !algumaComBase && bases.length === 0) {
           void carregarBases();
         }
         if (isPacoteEntregue(found)) {
@@ -398,7 +534,7 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
         setResolving(false);
       }
     },
-    [bases.length, carregarBases]
+    [podeAdicionar, algumaComBase, bases.length, carregarBases]
   );
 
   const handleBarcodeScanned = useCallback(
@@ -428,46 +564,59 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
     setScannerVisible(true);
   }, [cameraPermission?.granted, requestCameraPermission]);
 
-  const tirarFoto = useCallback(async () => {
-    if (takingPhoto || photoUris.length >= MAX_FOTOS) return;
-    setScannerVisible(false);
-    setTakingPhoto(true);
-    try {
-      await saveDevolucaoPhotoDraft({
-        idSaida: selected?.id_saida ?? null,
-        codigo: selected?.codigo ?? undefined,
-        photoUris,
-        recebidoPor,
-        baseColetada: baseEscolhida,
-      });
-      const result = await takeDeliveryPhoto({
-        kind: "devolucao",
-        idSaida: selected?.id_saida ?? null,
-      });
-      if (!result.ok) {
-        if (result.reason !== "cancel") {
-          Alert.alert("Foto", result.message || "Não foi possível tirar a foto.");
+  const tirarFoto = useCallback(
+    async (idSaida: number) => {
+      const entry = lote.find((e) => e.item.id_saida === idSaida);
+      if (!entry || takingPhotoForId != null || entry.photoUris.length >= MAX_FOTOS) return;
+      setScannerVisible(false);
+      setTakingPhotoForId(idSaida);
+      try {
+        persistDraft(lote, recebidoPor, baseEscolhida);
+        const result = await takeDeliveryPhoto({
+          kind: "devolucao",
+          idSaida,
+        });
+        if (!result.ok) {
+          if (result.reason !== "cancel") {
+            Alert.alert("Foto", result.message || "Não foi possível tirar a foto.");
+          }
+          return;
         }
-        return;
+        setLote((prev) =>
+          prev.map((e) =>
+            e.item.id_saida === idSaida
+              ? { ...e, photoUris: [...e.photoUris, result.photo.uri].slice(0, MAX_FOTOS) }
+              : e
+          )
+        );
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Não foi possível tirar a foto.";
+        Alert.alert("Foto", msg);
+      } finally {
+        setTakingPhotoForId(null);
       }
-      setPhotoUris((prev) => [...prev, result.photo.uri].slice(0, MAX_FOTOS));
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Não foi possível tirar a foto.";
-      Alert.alert("Foto", msg);
-    } finally {
-      setTakingPhoto(false);
-    }
-  }, [takingPhoto, photoUris, selected, recebidoPor, baseEscolhida]);
+    },
+    [lote, takingPhotoForId, recebidoPor, baseEscolhida, persistDraft]
+  );
 
   const confirmarDevolucao = useCallback(async () => {
-    if (!selected || submitting) return;
+    if (lote.length === 0 || submitting) return;
     const nome = recebidoPor.trim();
     if (!nome) {
       Alert.alert("Quem recebeu", "Informe o nome de quem recebeu a devolução.");
       return;
     }
-    if (photoUris.length === 0) {
-      Alert.alert("Comprovante", "Tire ao menos uma foto do comprovante.");
+    const semFoto = lote.filter((e) => e.photoUris.length === 0);
+    if (semFoto.length > 0) {
+      const cod =
+        (semFoto[0].item.codigo_exibicao || semFoto[0].item.codigo || "pacote").trim() ||
+        "pacote";
+      Alert.alert(
+        "Comprovante",
+        semFoto.length === 1
+          ? `Tire ao menos uma foto do comprovante de ${cod}.`
+          : `${semFoto.length} pacotes ainda estão sem comprovante. Tire ao menos uma foto em cada um.`
+      );
       return;
     }
     if (precisaEscolherBase && !baseEscolhida) {
@@ -479,11 +628,14 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       return;
     }
 
-    if (isPacoteEntregue(selected)) {
+    const entregues = lote.filter((e) => isPacoteEntregue(e.item));
+    if (entregues.length > 0) {
       const confirmed = await new Promise<boolean>((resolve) => {
         Alert.alert(
-          "Pacote já entregue",
-          "Este pacote está como Entregue. A devolução cancela o pedido e registra a devolução à base coletada. Deseja continuar?",
+          entregues.length === 1 ? "Pacote já entregue" : "Pacotes já entregues",
+          entregues.length === 1
+            ? "Há 1 pacote como Entregue. A devolução cancela o pedido e registra a devolução à base coletada. Deseja continuar?"
+            : `Há ${entregues.length} pacotes como Entregue. A devolução cancela esses pedidos e registra a devolução à base coletada. Deseja continuar?`,
           [
             { text: "Cancelar", style: "cancel", onPress: () => resolve(false) },
             { text: "Confirmar devolução", style: "destructive", onPress: () => resolve(true) },
@@ -496,18 +648,25 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
 
     setSubmitting(true);
     try {
-      const result = await enqueueDevolucaoCompletion({
-        idSaidas: [selected.id_saida],
-        photoUris,
-        recebidoPor: nome,
-        baseColetada: precisaEscolherBase ? baseEscolhida || undefined : undefined,
-      });
-      const codigo = selected.codigo;
+      let queued = false;
+      for (const entry of lote) {
+        const result = await enqueueDevolucaoCompletion({
+          idSaidas: [entry.item.id_saida],
+          photoUris: entry.photoUris,
+          recebidoPor: nome,
+          baseColetada: !baseOf(entry.item) ? baseEscolhida || baseDestino || undefined : undefined,
+        });
+        queued = queued || result.queued;
+      }
       const destino = baseDestino || "base";
-      limparSelecao();
+      const label =
+        lote.length === 1
+          ? lote[0].item.codigo_exibicao || lote[0].item.codigo
+          : `${lote.length} pacotes`;
+      limparLote();
       setRecebidoPor("");
       await clearDevolucaoPhotoDraft();
-      alertDevolucaoFeita(codigo, destino, undefined, result.queued);
+      alertDevolucaoFeita(label, destino, undefined, queued);
     } catch (e) {
       if (e instanceof OutboxKindConflictError) {
         Alert.alert("Envio pendente", e.message);
@@ -520,21 +679,20 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       setSubmitting(false);
     }
   }, [
-    selected,
+    lote,
     submitting,
     recebidoPor,
-    photoUris,
     precisaEscolherBase,
     baseEscolhida,
     bases.length,
     baseDestino,
-    limparSelecao,
+    limparLote,
   ]);
 
   const canConfirm =
-    Boolean(selected) &&
+    lote.length > 0 &&
     recebidoPor.trim().length > 0 &&
-    photoUris.length > 0 &&
+    lote.every((e) => e.photoUris.length > 0) &&
     (!precisaEscolherBase || Boolean(baseEscolhida)) &&
     !submitting;
 
@@ -547,8 +705,8 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       />
 
       <Text style={styles.hint}>
-        Busque ou escaneie qualquer pacote desta operação para devolver à base coletada. Informe quem
-        recebeu e anexe até {MAX_FOTOS} comprovantes.
+        Adicione um ou mais pacotes da mesma base. O recebedor pode ser o mesmo para todos; cada
+        pacote precisa do próprio comprovante (até {MAX_FOTOS} fotos).
       </Text>
 
       <View style={styles.searchRow}>
@@ -585,35 +743,135 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {!selected ? (
+        {lote.length === 0 ? (
           <Text style={styles.emptyText}>
-            Digite o código ou toque em Escanear para localizar o pacote nesta operação.
+            Digite o código ou toque em Escanear para adicionar pacotes à devolução.
           </Text>
         ) : (
           <>
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Pacote selecionado</Text>
-              <EntregaCodigoHeader
-                codigo={(selected.codigo_exibicao || selected.codigo || "").trim() || selected.codigo || ""}
-                servico={selected.servico}
-              />
-              {selected.cliente ? <Text style={styles.cliente}>{selected.cliente}</Text> : null}
-              {selected.endereco_formatado || selected.endereco ? (
-                <Text style={styles.endereco}>
-                  {selected.endereco_formatado || selected.endereco}
-                </Text>
-              ) : null}
-              <Text style={styles.meta}>
-                Situação: {selected.status_label}
-                {selected.ja_cancelado ? " · já cancelado" : ""}
-              </Text>
-              {selected.base ? (
-                <Text style={styles.meta}>Base coletada: {selected.base}</Text>
-              ) : null}
-              <TouchableOpacity style={styles.clearBtn} onPress={limparSelecao}>
-                <Text style={styles.clearBtnText}>Trocar pacote</Text>
-              </TouchableOpacity>
-            </View>
+            <Text style={styles.sectionTitle}>
+              {lote.length === 1 ? "1 pacote" : `${lote.length} pacotes`}
+              {baseDestino ? ` · base ${baseDestino}` : ""}
+            </Text>
+            <TouchableOpacity style={styles.clearAllBtn} onPress={limparLote}>
+              <Text style={styles.clearAllText}>Limpar lista</Text>
+            </TouchableOpacity>
+
+            {lote.map((entry) => {
+              const badge = statusBadgeColors(entry.item.status_label, colors);
+              const codigo =
+                (entry.item.codigo_exibicao || entry.item.codigo || "").trim() ||
+                entry.item.codigo ||
+                "";
+              const taking = takingPhotoForId === entry.item.id_saida;
+              return (
+                <View key={entry.item.id_saida} style={styles.card}>
+                  <View style={styles.cardHeaderRow}>
+                    <View style={styles.cardHeaderMain}>
+                      <EntregaCodigoHeader
+                        codigo={codigo}
+                        servico={entry.item.servico}
+                        exibicao={entry.item.status_label}
+                        largeLogo
+                        statusBadgeBg={badge.bg}
+                        statusBadgeFg={badge.fg}
+                      />
+                    </View>
+                    <TouchableOpacity
+                      style={styles.removeBtn}
+                      onPress={() => removerPacote(entry.item.id_saida)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remover pacote"
+                    >
+                      <Ionicons name="close" size={18} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {entry.item.cliente ? (
+                    <Text style={styles.cliente}>{entry.item.cliente}</Text>
+                  ) : null}
+                  {entry.item.endereco_formatado || entry.item.endereco ? (
+                    <Text style={styles.endereco}>
+                      {entry.item.endereco_formatado || entry.item.endereco}
+                    </Text>
+                  ) : null}
+
+                  <View style={styles.metaRow}>
+                    {entry.item.base ? (
+                      <View style={styles.metaPill}>
+                        <Text style={[styles.metaPillText, styles.metaPillStrong]}>
+                          Base {entry.item.base}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.metaPill}>
+                        <Text style={styles.metaPillText}>Sem base no pacote</Text>
+                      </View>
+                    )}
+                    {entry.item.ja_cancelado ? (
+                      <View style={styles.metaPill}>
+                        <Text style={styles.metaPillText}>Já cancelado</Text>
+                      </View>
+                    ) : null}
+                    <View style={styles.metaPill}>
+                      <Text style={styles.metaPillText}>
+                        {entry.photoUris.length}/{MAX_FOTOS} fotos
+                      </Text>
+                    </View>
+                  </View>
+
+                  {entry.photoUris.length > 0 ? (
+                    <View style={styles.photoRow}>
+                      {entry.photoUris.map((uri) => (
+                        <View key={uri}>
+                          <Image source={{ uri }} style={styles.photoPreview} resizeMode="cover" />
+                          <TouchableOpacity
+                            style={styles.photoRemove}
+                            onPress={() =>
+                              setLote((prev) =>
+                                prev.map((e) =>
+                                  e.item.id_saida === entry.item.id_saida
+                                    ? {
+                                        ...e,
+                                        photoUris: e.photoUris.filter((u) => u !== uri),
+                                      }
+                                    : e
+                                )
+                              )
+                            }
+                          >
+                            <Ionicons name="close" size={14} color="#fff" />
+                          </TouchableOpacity>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text style={styles.photoHint}>Comprovante obrigatório neste pacote</Text>
+                  )}
+
+                  <TouchableOpacity
+                    style={styles.secondaryBtn}
+                    onPress={() => void tirarFoto(entry.item.id_saida)}
+                    disabled={taking || entry.photoUris.length >= MAX_FOTOS || takingPhotoForId != null}
+                  >
+                    {taking ? (
+                      <ActivityIndicator color={colors.primary} />
+                    ) : (
+                      <>
+                        <Ionicons name="camera-outline" size={20} color={colors.primary} />
+                        <Text style={styles.secondaryBtnText}>
+                          {entry.photoUris.length === 0
+                            ? "Tirar foto"
+                            : entry.photoUris.length >= MAX_FOTOS
+                              ? `Limite de ${MAX_FOTOS} fotos`
+                              : `Adicionar foto (${entry.photoUris.length}/${MAX_FOTOS})`}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
 
             {precisaEscolherBase ? (
               <View style={styles.card}>
@@ -648,49 +906,12 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
             <Text style={styles.label}>Quem recebeu</Text>
             <TextInput
               style={styles.input}
-              placeholder="Nome de quem recebeu"
+              placeholder="Nome de quem recebeu (vale para todos)"
               placeholderTextColor={colors.placeholder}
               value={recebidoPor}
               onChangeText={setRecebidoPor}
               autoCapitalize="words"
             />
-
-            {photoUris.length > 0 ? (
-              <View style={styles.photoRow}>
-                {photoUris.map((uri) => (
-                  <View key={uri}>
-                    <Image source={{ uri }} style={styles.photoPreview} resizeMode="cover" />
-                    <TouchableOpacity
-                      style={styles.photoRemove}
-                      onPress={() => setPhotoUris((prev) => prev.filter((u) => u !== uri))}
-                    >
-                      <Ionicons name="close" size={14} color="#fff" />
-                    </TouchableOpacity>
-                  </View>
-                ))}
-              </View>
-            ) : null}
-
-            <TouchableOpacity
-              style={styles.secondaryBtn}
-              onPress={() => void tirarFoto()}
-              disabled={takingPhoto || photoUris.length >= MAX_FOTOS}
-            >
-              {takingPhoto ? (
-                <ActivityIndicator color={colors.primary} />
-              ) : (
-                <>
-                  <Ionicons name="camera-outline" size={20} color={colors.primary} />
-                  <Text style={styles.secondaryBtnText}>
-                    {photoUris.length === 0
-                      ? "Tirar foto"
-                      : photoUris.length >= MAX_FOTOS
-                        ? `Limite de ${MAX_FOTOS} fotos`
-                        : `Adicionar foto (${photoUris.length}/${MAX_FOTOS})`}
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.primaryBtn, !canConfirm && styles.primaryBtnDisabled]}
@@ -702,8 +923,12 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
               ) : (
                 <Text style={styles.primaryBtnText}>
                   {baseDestino
-                    ? `Confirmar devolução à ${baseDestino}`
-                    : "Confirmar devolução"}
+                    ? lote.length === 1
+                      ? `Confirmar devolução à ${baseDestino}`
+                      : `Confirmar ${lote.length} devoluções à ${baseDestino}`
+                    : lote.length === 1
+                      ? "Confirmar devolução"
+                      : `Confirmar ${lote.length} devoluções`}
                 </Text>
               )}
             </TouchableOpacity>
@@ -800,7 +1025,7 @@ export default function DevolverPacotesScreen({ navigation }: Props) {
           />
           <View style={[styles.scannerFooter, { bottom: Math.max(14, insets.bottom) }]}>
             <Text style={styles.scannerFooterText}>
-              Qualquer pacote desta operação pode ser devolvido
+              Pacotes da mesma base podem ser devolvidos juntos
             </Text>
           </View>
         </View>
