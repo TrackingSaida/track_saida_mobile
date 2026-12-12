@@ -10,7 +10,11 @@ import { useThemeStore } from "../store/themeStore";
 import { useAuthStore } from "../store/authStore";
 import { useFontScale } from "../hooks/useFontScale";
 import { textStyle } from "../theme/typography";
-import { effectivePodeLerColeta, effectivePodeRealizarEntrada } from "../utils/role";
+import {
+  effectivePodeDevolverPacotes,
+  effectivePodeLerColeta,
+  effectivePodeRealizarEntrada,
+} from "../utils/role";
 import type { MotoboyRootStackParamList, MotoboyTabParamList } from "./motoboyStackTypes";
 import HomeScreen from "../screens/HomeScreen";
 import EntregasListScreen from "../features/entregas/screens/EntregasListScreen";
@@ -76,7 +80,7 @@ function MotoboyTabs({ onLogout }: { onLogout: () => Promise<void> }) {
   const [scanOpen, setScanOpen] = useState(false);
   const showColeta = effectivePodeLerColeta(currentUser);
   const showEntrada = effectivePodeRealizarEntrada(currentUser);
-  const showDevolver = currentUser?.devolucao_sub_base_habilitada === true;
+  const showDevolver = effectivePodeDevolverPacotes(currentUser);
   const stackNav = useNavigation<NativeStackNavigationProp<MotoboyRootStackParamList>>();
 
   const onSelectScan = useCallback(

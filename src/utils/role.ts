@@ -197,6 +197,19 @@ export function ownerExigeSelecaoAvulso(claims: JwtClaims | null | undefined): b
   return coletaOn || entradaOn;
 }
 
+/**
+ * Devolver pacotes: config do owner ligada.
+ * Staff (0–3): só config. Motoboy (4): config + pode_realizar_coleta.
+ */
+export function effectivePodeDevolverPacotes(claims: JwtClaims | null | undefined): boolean {
+  if (!claims) return false;
+  if (!asExplicitTrue(claims.devolucao_sub_base_habilitada)) return false;
+  const r = asRole(claims.role);
+  if (isStaffOperacaoRole(r)) return true;
+  if (isMotoboyRole(r)) return asExplicitTrue(claims.pode_realizar_coleta);
+  return false;
+}
+
 /** Rótulo curto para exibição (opcional). */
 export function staffRoleLabel(role: number | undefined): string {
   switch (asRole(role)) {

@@ -24,7 +24,11 @@ import { useDeliveryStore } from "../store/deliveryStore";
 import { useThemeColors } from "../theme/colors";
 import { space } from "../theme/spacing";
 import { decodeJwtPayload } from "../utils/jwt";
-import { effectivePodeLerColeta, effectivePodeRealizarEntrada } from "../utils/role";
+import {
+  effectivePodeDevolverPacotes,
+  effectivePodeLerColeta,
+  effectivePodeRealizarEntrada,
+} from "../utils/role";
 import { useHomeData } from "../features/home/hooks/useHomeData";
 import { ROUTE_LOCATION_REQUIRED_MESSAGE } from "../services/location/locationService";
 import {
@@ -113,7 +117,7 @@ export default function HomeScreen() {
   const subBase = claims.sub_base || "";
   const showColeta = effectivePodeLerColeta(currentUser);
   const showEntrada = effectivePodeRealizarEntrada(currentUser);
-  const showDevolver = currentUser?.devolucao_sub_base_habilitada === true;
+  const showDevolver = effectivePodeDevolverPacotes(currentUser);
   const unreadCount = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnread = useAvisosUnreadStore((s) => s.refresh);
   const [saidaPendente, setSaidaPendente] = useState<SaidaSessoesPendentesResponse | null>(null);

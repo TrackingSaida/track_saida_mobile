@@ -21,6 +21,7 @@ import AppText from "../components/ui/AppText";
 import {
   effectiveConferenciaSaida,
   effectiveEntradaObrigatoria,
+  effectivePodeDevolverPacotes,
   effectivePodeLerColeta,
   isAdminRole,
 } from "../utils/role";
@@ -43,7 +44,7 @@ export default function StaffInicioScreen({ navigation }: Props) {
   const mostrarColeta = effectivePodeLerColeta(currentUser);
   const mostrarEntrada = effectiveEntradaObrigatoria(currentUser);
   const mostrarConferencia = effectiveConferenciaSaida(currentUser);
-  const mostrarDevolver = currentUser?.devolucao_sub_base_habilitada === true;
+  const mostrarDevolver = effectivePodeDevolverPacotes(currentUser);
   const unreadAvisos = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnreadAvisos = useAvisosUnreadStore((s) => s.refresh);
   const recusadosTotal = usePedidosRecusadosStore((s) => s.total);
