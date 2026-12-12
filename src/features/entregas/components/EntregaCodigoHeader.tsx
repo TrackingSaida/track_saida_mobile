@@ -56,8 +56,9 @@ export default function EntregaCodigoHeader({
   const showEntradaBadge = entradaLabel !== "—";
   const badgeTextColor = servicoLabel === "Flex" ? "#6a5a00" : "#fff";
   const isAvulso = servicoLabel === "Avulso";
-  const codigoEllipsize = isAvulso ? "tail" : "middle";
-  const codigoLines = isAvulso && !compact ? 2 : 1;
+  /** Card de devolução: código completo (sem reticências). */
+  const codigoEllipsize = largeLogo ? undefined : isAvulso ? "tail" : "middle";
+  const codigoLines = largeLogo ? undefined : isAvulso && !compact ? 2 : 1;
   const showStatus = Boolean(exibicao && String(exibicao).trim());
 
   const logo = servicoCanalLogo(servico);
@@ -67,8 +68,12 @@ export default function EntregaCodigoHeader({
   const styles = useMemo(
     () =>
       StyleSheet.create({
-        row: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-        left: { flex: 1, minWidth: 0 },
+        row: {
+          flexDirection: largeLogo ? "column" : "row",
+          alignItems: largeLogo ? "stretch" : "flex-start",
+          gap: largeLogo ? 10 : 8,
+        },
+        left: { flex: largeLogo ? undefined : 1, minWidth: 0, width: largeLogo ? "100%" : undefined },
         codigo: {
           fontSize: compact ? 15 : 17,
           fontWeight: "700",
@@ -76,8 +81,17 @@ export default function EntregaCodigoHeader({
           marginBottom: compact ? 0 : 0,
           flexShrink: 1,
         },
-        rightCol: { alignItems: "flex-end", maxWidth: "52%" },
-        badgesRow: { flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" },
+        rightCol: {
+          alignItems: largeLogo ? "flex-start" : "flex-end",
+          maxWidth: largeLogo ? "100%" : "52%",
+        },
+        badgesRow: {
+          flexDirection: "row",
+          gap: 6,
+          alignItems: "center",
+          flexWrap: "wrap",
+          justifyContent: largeLogo ? "flex-start" : "flex-end",
+        },
         servicoBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
         servicoBadgeText: { fontSize: 11, fontWeight: "600" },
         servicoLogo: { width: logoW, height: logoH },
@@ -95,14 +109,19 @@ export default function EntregaCodigoHeader({
         entradaBadgeText: { fontSize: 11, fontWeight: "600", color: colors.textSecondary },
         tentativaBadge: { fontSize: 11, color: colors.textSecondary, marginLeft: 4 },
       }),
-    [colors, compact, logoW, logoH]
+    [colors, compact, largeLogo, logoW, logoH]
   );
 
   return (
     <View style={[styles.row, style]}>
       {leftAccessory}
       <View style={styles.left}>
-        <Text style={styles.codigo} numberOfLines={codigoLines} ellipsizeMode={codigoEllipsize}>
+        <Text
+          style={styles.codigo}
+          {...(codigoLines != null
+            ? { numberOfLines: codigoLines, ellipsizeMode: codigoEllipsize }
+            : {})}
+        >
           {codigo?.trim() || codigoFallback}
         </Text>
       </View>

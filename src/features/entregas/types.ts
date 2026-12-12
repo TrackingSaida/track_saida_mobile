@@ -119,7 +119,7 @@ export interface MotivoAusencia {
 export type FinalizarLoteAcao = "entregue" | "ausente";
 
 /** Limite do backend em POST /mobile/entregas/finalizar-lote */
-export const FINALIZAR_LOTE_MAX_IDS = 50;
+export const FINALIZAR_LOTE_MAX_IDS = 100;
 
 export interface FinalizarLoteBody {
   ids: number[];

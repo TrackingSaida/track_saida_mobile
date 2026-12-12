@@ -62,8 +62,12 @@ function metodoIniciarColeta(action: OutboxDeliveryAction): "codigo" | "coleta_m
 }
 
 const MAX_ATTEMPTS = 5;
+/** Teto de passagens por onda de sync — evita reentrada sem fim ao enfileirar durante o drain. */
+const MAX_DRAIN_PASSES = 32;
 const OBSOLETE_REPAIR_KEY = "outbox_obsolete_repair_v1";
 let processing = false;
+/** Coalesce: enqueue durante sync pede mais uma passagem (não dispara em paralelo). */
+let needsAnotherPass = false;
 let repairDone = false;
 let stopEngine: (() => void) | null = null;
 let pedidosRemovidosNaPassagem = 0;
@@ -940,12 +944,162 @@ async function processOneAction(action: OutboxDeliveryAction): Promise<void> {
   trackSyncStage("api_ok", current, startedAt);
 }
 
+async function hasPendingOutboxActions(): Promise<boolean> {
+  const manifest = await loadManifest();
+  return manifest.actions.some((a) => a.state === "pending");
+}
+
+/**
+ * Uma passagem: processa o snapshot atual de ações `pending`.
+ * `failed` só volta com retry manual (evita loop infinito a cada 30s).
+ */
+async function drainPendingOutboxOnce(): Promise<void> {
+  await repairObsoleteFailedActions();
+  await recoverStuckSyncingActions();
+  const manifest = await loadManifest();
+  const hasFailedAlready = manifest.actions.some((a) => a.state === "failed");
+  if (!hasFailedAlready) {
+    useOutboxStore.getState().setLastSyncError(null);
+  }
+
+  const allActions = (await loadManifest()).actions;
+  // Não processa finalizar enquanto houver volume da mesma base (pending/syncing/failed).
+  // Evita loop a cada 30s com volume failed (só volta via Tentar de novo).
+  const queue = orderOutboxQueue(
+    allActions.filter((a) => {
+      if (a.state !== "pending") return false;
+      if (a.kind === "coleta_finalizar" && a.baseId != null) {
+        const volumeBloqueia = allActions.some(
+          (v) =>
+            v.actionId !== a.actionId &&
+            v.baseId === a.baseId &&
+            isColetaVolumeOutboxKind(v.kind) &&
+            (v.state === "pending" || v.state === "syncing" || v.state === "failed")
+        );
+        if (volumeBloqueia) return false;
+      }
+      return true;
+    })
+  );
+
+  for (const action of queue) {
+    if (!(await isOnline())) break;
+
+    try {
+      await Promise.race([
+        processOneAction(action),
+        new Promise<never>((_, reject) => {
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  "Tempo esgotado ao enviar a entrega. Verifique a internet e toque em Tentar de novo."
+                )
+              ),
+            120_000
+          );
+        }),
+      ]);
+    } catch (e) {
+      let msg = errorMessage(e);
+      if (
+        action.kind === "coleta_finalizar" &&
+        /registre|ao menos um pacote|sem pacote|participante/i.test(msg)
+      ) {
+        const baseId = action.baseId ?? 0;
+        const localTotal =
+          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
+            ?.totaisLocais?.total ?? 0;
+        const volumeIssue = (await loadManifest()).actions.some(
+          (a) =>
+            a.baseId === baseId &&
+            isColetaVolumeOutboxKind(a.kind) &&
+            a.state !== "done"
+        );
+        if (localTotal > 0 || volumeIssue) {
+          msg =
+            "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
+        }
+      }
+      // Finalizar enfileirado cedo: volume ainda na fila — reagenda sem gastar attempt.
+      const finalizarAguardandoVolume =
+        action.kind === "coleta_finalizar" &&
+        /ainda não sincronizados|ainda não chegaram ao servidor/i.test(msg);
+      // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
+      const latest = (await loadActionSnapshot(action.actionId)) ?? action;
+      const permanent = isPermanentSyncError(e);
+      const attempts = finalizarAguardandoVolume
+        ? latest.attempts
+        : permanent
+          ? MAX_ATTEMPTS
+          : latest.attempts + 1;
+      const failed: OutboxDeliveryAction = {
+        ...latest,
+        attempts,
+        state:
+          finalizarAguardandoVolume
+            ? "pending"
+            : attempts >= MAX_ATTEMPTS || permanent
+              ? "failed"
+              : "pending",
+        // Adiamento não é falha — não polui Fila/banner com lastError de espera.
+        lastError: finalizarAguardandoVolume ? latest.lastError ?? null : msg,
+      };
+      await persistAction(failed);
+      if (!finalizarAguardandoVolume) {
+        useOutboxStore.getState().setLastSyncError(msg);
+      }
+      auditSync(
+        finalizarAguardandoVolume
+          ? "sync_defer_finalizar"
+          : failed.state === "failed"
+            ? "sync_failed_final"
+            : "sync_fail",
+        failed,
+        `permanent=${permanent} error=${msg.replace(/\s+/g, "_").slice(0, 160)}`
+      );
+      if (!finalizarAguardandoVolume) {
+        trackSyncStage("fail", failed, action.createdAt || Date.now(), {
+          error_code: msg.replace(/\s+/g, "_").slice(0, 80),
+        });
+        if (isColetaOutboxKind(failed.kind)) {
+          const errorCode = outboxTelemetryErrorCode(e);
+          void import("../telemetry/telemetryClient").then(({ trackTelemetry }) =>
+            trackTelemetry({
+              event_name: "coleta_sync_fail",
+              client_action_id: failed.clientActionId,
+              id_saida: failed.idSaidas[0] ?? null,
+              props: {
+                kind: failed.kind,
+                error_code: errorCode,
+                source: failed.state === "failed" ? "final" : "retryable",
+                ...(typeof failed.baseId === "number" ? { base_id: failed.baseId } : {}),
+              },
+            })
+          );
+        }
+      }
+
+      if (isNetworkOrTimeoutError(e)) break;
+      // Adiamento: não dorme — sai do loop; volume failed só retoma com retry manual.
+      if (finalizarAguardandoVolume) break;
+      if (failed.state === "pending") {
+        await sleep(Math.min(2000 * attempts + Math.floor(Math.random() * 400), 8000));
+      }
+    }
+  }
+}
+
 /**
  * Processa só ações `pending`.
+ * Enqueues durante o drain coalescem em `needsAnotherPass` (com teto por onda).
  * `failed` só volta com retry manual (evita loop infinito a cada 30s).
  */
 export async function processOutboxQueue(): Promise<void> {
-  if (processing) return;
+  if (processing) {
+    needsAnotherPass = true;
+    return;
+  }
   // Não disputa rádio/CPU com a câmera do comprovante (PRD-014).
   if (isPhotoCaptureActive()) return;
   if (!(await isOnline())) return;
@@ -953,147 +1107,43 @@ export async function processOutboxQueue(): Promise<void> {
   processing = true;
   pedidosRemovidosNaPassagem = 0;
   useOutboxStore.getState().setSyncing(true);
+  let drainPasses = 0;
 
   try {
-    await repairObsoleteFailedActions();
-    await recoverStuckSyncingActions();
-    const manifest = await loadManifest();
-    const hasFailedAlready = manifest.actions.some((a) => a.state === "failed");
-    if (!hasFailedAlready) {
-      useOutboxStore.getState().setLastSyncError(null);
+    while (drainPasses < MAX_DRAIN_PASSES) {
+      drainPasses += 1;
+      needsAnotherPass = false;
+      await drainPendingOutboxOnce();
+
+      if (!needsAnotherPass) break;
+      if (!(await hasPendingOutboxActions())) {
+        needsAnotherPass = false;
+        break;
+      }
+      if (!(await isOnline()) || isPhotoCaptureActive()) break;
     }
 
-    const allActions = (await loadManifest()).actions;
-    // Não processa finalizar enquanto houver volume da mesma base (pending/syncing/failed).
-    // Evita loop a cada 30s com volume failed (só volta via Tentar de novo).
-    const queue = orderOutboxQueue(
-      allActions.filter((a) => {
-        if (a.state !== "pending") return false;
-        if (a.kind === "coleta_finalizar" && a.baseId != null) {
-          const volumeBloqueia = allActions.some(
-            (v) =>
-              v.actionId !== a.actionId &&
-              v.baseId === a.baseId &&
-              isColetaVolumeOutboxKind(v.kind) &&
-              (v.state === "pending" || v.state === "syncing" || v.state === "failed")
-          );
-          if (volumeBloqueia) return false;
-        }
-        return true;
-      })
-    );
-
-    for (const action of queue) {
-      if (!(await isOnline())) break;
-
-      try {
-        await Promise.race([
-          processOneAction(action),
-          new Promise<never>((_, reject) => {
-            setTimeout(
-              () =>
-                reject(
-                  new Error(
-                    "Tempo esgotado ao enviar a entrega. Verifique a internet e toque em Tentar de novo."
-                  )
-                ),
-              120_000
-            );
-          }),
-        ]);
-      } catch (e) {
-        let msg = errorMessage(e);
-        if (
-          action.kind === "coleta_finalizar" &&
-          /registre|ao menos um pacote|sem pacote|participante/i.test(msg)
-        ) {
-          const baseId = action.baseId ?? 0;
-          const localTotal =
-            useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
-              ?.totaisLocais?.total ?? 0;
-          const volumeIssue = (await loadManifest()).actions.some(
-            (a) =>
-              a.baseId === baseId &&
-              isColetaVolumeOutboxKind(a.kind) &&
-              a.state !== "done"
-          );
-          if (localTotal > 0 || volumeIssue) {
-            msg =
-              "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
-          }
-        }
-        // Finalizar enfileirado cedo: volume ainda na fila — reagenda sem gastar attempt.
-        const finalizarAguardandoVolume =
-          action.kind === "coleta_finalizar" &&
-          /ainda não sincronizados|ainda não chegaram ao servidor/i.test(msg);
-        // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
-        const latest = (await loadActionSnapshot(action.actionId)) ?? action;
-        const permanent = isPermanentSyncError(e);
-        const attempts = finalizarAguardandoVolume
-          ? latest.attempts
-          : permanent
-            ? MAX_ATTEMPTS
-            : latest.attempts + 1;
-        const failed: OutboxDeliveryAction = {
-          ...latest,
-          attempts,
-          state:
-            finalizarAguardandoVolume
-              ? "pending"
-              : attempts >= MAX_ATTEMPTS || permanent
-                ? "failed"
-                : "pending",
-          // Adiamento não é falha — não polui Fila/banner com lastError de espera.
-          lastError: finalizarAguardandoVolume ? latest.lastError ?? null : msg,
-        };
-        await persistAction(failed);
-        if (!finalizarAguardandoVolume) {
-          useOutboxStore.getState().setLastSyncError(msg);
-        }
-        auditSync(
-          finalizarAguardandoVolume
-            ? "sync_defer_finalizar"
-            : failed.state === "failed"
-              ? "sync_failed_final"
-              : "sync_fail",
-          failed,
-          `permanent=${permanent} error=${msg.replace(/\s+/g, "_").slice(0, 160)}`
-        );
-        if (!finalizarAguardandoVolume) {
-          trackSyncStage("fail", failed, action.createdAt || Date.now(), {
-            error_code: msg.replace(/\s+/g, "_").slice(0, 80),
-          });
-          if (isColetaOutboxKind(failed.kind)) {
-            const errorCode = outboxTelemetryErrorCode(e);
-            void import("../telemetry/telemetryClient").then(({ trackTelemetry }) =>
-              trackTelemetry({
-                event_name: "coleta_sync_fail",
-                client_action_id: failed.clientActionId,
-                id_saida: failed.idSaidas[0] ?? null,
-                props: {
-                  kind: failed.kind,
-                  error_code: errorCode,
-                  source: failed.state === "failed" ? "final" : "retryable",
-                  ...(typeof failed.baseId === "number" ? { base_id: failed.baseId } : {}),
-                },
-              })
-            );
-          }
-        }
-
-        if (isNetworkOrTimeoutError(e)) break;
-        // Adiamento: não dorme — sai do loop; volume failed só retoma com retry manual.
-        if (finalizarAguardandoVolume) break;
-        if (failed.state === "pending") {
-          await sleep(Math.min(2000 * attempts + Math.floor(Math.random() * 400), 8000));
-        }
-      }
+    if (drainPasses >= MAX_DRAIN_PASSES && needsAnotherPass) {
+      // Restante fica para o intervalo/rede/manual — não gira sem fim.
+      console.warn(
+        `[audit_entrega] sync_drain_cap_reached passes=${drainPasses} max=${MAX_DRAIN_PASSES}`
+      );
+      needsAnotherPass = false;
     }
   } finally {
     publicarAvisoCargaRemovida();
     processing = false;
     useOutboxStore.getState().setSyncing(false);
     await useOutboxStore.getState().refresh();
+
+    const resume =
+      needsAnotherPass &&
+      drainPasses < MAX_DRAIN_PASSES &&
+      !isPhotoCaptureActive();
+    needsAnotherPass = false;
+    if (resume) {
+      void processOutboxQueue();
+    }
   }
 }
 
