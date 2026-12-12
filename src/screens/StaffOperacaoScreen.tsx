@@ -11,7 +11,9 @@ import { space } from "../theme/spacing";
 import {
   effectiveConferenciaSaida,
   effectiveEntradaObrigatoria,
+  effectivePodeDevolverPacotes,
   effectivePodeLerColeta,
+  isStaffEntregaRole,
 } from "../utils/role";
 import type { OperacaoStackParamList } from "../navigation/staffStackTypes";
 
@@ -24,6 +26,8 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
   const mostrarColeta = effectivePodeLerColeta(currentUser);
   const mostrarEntrada = effectiveEntradaObrigatoria(currentUser);
   const mostrarConferencia = effectiveConferenciaSaida(currentUser);
+  const mostrarDevolver = effectivePodeDevolverPacotes(currentUser);
+  const mostrarEntregar = isStaffEntregaRole(currentUser?.role as number | undefined);
   const mostrarSaidasPorMotoboy = !mostrarConferencia;
 
   const styles = useMemo(
@@ -39,6 +43,20 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
   const go = (route: keyof OperacaoStackParamList) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     navigation.navigate(route as never);
+  };
+
+  const goDevolver = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const tabNav = navigation.getParent();
+    (tabNav as { navigate: (a: string, b?: object) => void } | undefined)?.navigate("Inicio", {
+      screen: "DevolverPacotes",
+    });
+  };
+
+  const goEntregar = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const root = navigation.getParent()?.getParent();
+    (root as { navigate: (a: string) => void } | undefined)?.navigate("Scan");
   };
 
   const headerGradient: readonly [string, string] = [
@@ -90,7 +108,7 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
             onPress={() => go("LeituraSaidas")}
             iconColor={colors.primary}
             iconSoftBg={colors.primarySoft}
-            isLast={!mostrarEntrada && !mostrarSaidasPorMotoboy}
+            isLast={!mostrarEntrada && !mostrarDevolver && !mostrarSaidasPorMotoboy}
           />
           {mostrarEntrada ? (
             <PressableMenuRow
@@ -98,6 +116,17 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
               title="Registrar entrada"
               subtitle="Retorno na base"
               onPress={() => go("LeituraEntradas")}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+              isLast={!mostrarDevolver && !mostrarSaidasPorMotoboy}
+            />
+          ) : null}
+          {mostrarDevolver ? (
+            <PressableMenuRow
+              icon="return-down-back-outline"
+              title="Devolver pacotes"
+              subtitle="Devolução à base"
+              onPress={goDevolver}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}
               isLast={!mostrarSaidasPorMotoboy}
@@ -115,6 +144,20 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
             />
           ) : null}
         </MenuSection>
+
+        {mostrarEntregar ? (
+          <MenuSection label="Entregas">
+            <PressableMenuRow
+              icon="bicycle-outline"
+              title="Entregar / ocorrência"
+              subtitle="Baixa e ausência pela operação"
+              onPress={goEntregar}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+              isLast
+            />
+          </MenuSection>
+        ) : null}
 
         {mostrarConferencia ? (
           <MenuSection label="Conferência">

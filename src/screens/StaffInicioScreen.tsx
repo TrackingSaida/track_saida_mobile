@@ -151,20 +151,6 @@ export default function StaffInicioScreen({ navigation }: Props) {
         />
 
         <MenuSection label="Ações rápidas">
-          {mostrarEntregar ? (
-            <PressableMenuRow
-              compact
-              icon="bicycle-outline"
-              title="Entregar / ocorrência"
-              onPress={() => {
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                const root = navigation.getParent()?.getParent();
-                (root as { navigate: (a: string) => void } | undefined)?.navigate("Scan");
-              }}
-              iconColor={colors.primary}
-              iconSoftBg={colors.primarySoft}
-            />
-          ) : null}
           {mostrarDevolver ? (
             <PressableMenuRow
               compact
@@ -215,7 +201,7 @@ export default function StaffInicioScreen({ navigation }: Props) {
             onPress={() => goOperacao("LeituraSaidas")}
             iconColor={colors.primary}
             iconSoftBg={colors.primarySoft}
-            isLast={!mostrarConferencia}
+            isLast={!mostrarConferencia && !mostrarEntregar}
           />
           {mostrarConferencia ? (
             <PressableMenuRow
@@ -223,6 +209,21 @@ export default function StaffInicioScreen({ navigation }: Props) {
               icon="checkmark-done-outline"
               title="Conferir pacotes"
               onPress={() => goOperacao("ConferenciaSaida")}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+              isLast={!mostrarEntregar}
+            />
+          ) : null}
+          {mostrarEntregar ? (
+            <PressableMenuRow
+              compact
+              icon="bicycle-outline"
+              title="Entregar / ocorrência"
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                const root = navigation.getParent()?.getParent();
+                (root as { navigate: (a: string) => void } | undefined)?.navigate("Scan");
+              }}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}
               isLast
