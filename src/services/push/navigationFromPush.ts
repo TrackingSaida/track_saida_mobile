@@ -96,6 +96,21 @@ export function navigateFromPushData(
           navigation.navigate("Home", { screen: "HomeInicio" });
         }
         break;
+      case "transferencia_resolvida":
+      case "transferencia_recusada":
+        if (motoboy) {
+          navigation.navigate("Mais", { screen: "Avisos" });
+        } else {
+          navigation.navigate("Home", { screen: "HomeInicio" });
+        }
+        break;
+      case "pacote_removido_carga":
+        if (motoboy) {
+          navigation.navigate("Mais", { screen: "Avisos" });
+        } else {
+          navigation.navigate("Home", { screen: "HomeInicio" });
+        }
+        break;
       case "transferencia_pendente":
         // Gate global no App; usa payload e faz fallback no GET. Se a fila ficar vazia, vai ao Início.
         void import("../../features/entregas/utils/transferPendingFlow").then(

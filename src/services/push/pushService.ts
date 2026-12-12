@@ -214,11 +214,22 @@ export function attachPushListeners(onNavigate: PushNavHandler): () => void {
       const tipo = String(data.type || data.tipo || "");
       // Sempre toca no foreground; avisos usam beep operacional
       void playSound(tipo === "aviso_urgente" ? "error" : "warn");
+      const refreshBadge =
+        tipo === "aviso_base" ||
+        tipo === "aviso_urgente" ||
+        tipo === "transferencia_resolvida" ||
+        tipo === "transferencia_recusada" ||
+        tipo === "rota_pedido_entrou" ||
+        tipo === "rota_pedido_saiu" ||
+        tipo === "pacotes_atribuidos" ||
+        tipo === "pacote_removido_carga";
       if (tipo === "aviso_base" || tipo === "aviso_urgente") {
         void import("../../store/avisosCacheStore").then(({ avisoFromPushData, useAvisosCacheStore }) => {
           const preview = avisoFromPushData(data);
           if (preview) useAvisosCacheStore.getState().upsert(preview);
         });
+      }
+      if (refreshBadge) {
         void import("../../store/avisosUnreadStore").then(({ useAvisosUnreadStore }) => {
           void useAvisosUnreadStore.getState().refresh({ playOnIncrease: false });
         });
