@@ -30,7 +30,7 @@ import { useScanSessionStore } from "../../../store/scanSessionStore";
 import { useDeliveryStore } from "../../../store/deliveryStore";
 import { useMotoboyPrefsStore } from "../../../store/motoboyPrefsStore";
 import { useAuthStore } from "../../../store/authStore";
-import { effectivePodeDigitarCodigoManual, effectivePodeCriarAvulsoSaida, effectiveAvulsoExigeFoto, effectiveAvulsoPermitirFotos, effectiveConfirmacaoSaidaSessoes, ownerExigeSelecaoAvulso } from "../../../utils/role";
+import { effectivePodeDigitarCodigoManual, effectivePodeCriarAvulsoSaida, effectiveAvulsoExigeFoto, effectiveAvulsoPermitirFotos, effectiveConfirmacaoSaidaSessoes, ownerExigeSelecaoAvulso, isStaffEntregaRole } from "../../../utils/role";
 import { playSound } from "../../../utils/sound";
 import { deliveryNeedsAddressForRoute, runPostScanRouteFlow } from "../utils/postScanRouteFlow";
 import type { EntregaListItem } from "../types";
@@ -430,6 +430,7 @@ export default function ScanScreen({ navigation, route }: Props) {
     motoboy_atual: string;
     id_saida: number;
     status_atual?: string;
+    staff_assume_imediato?: boolean;
   } | null>(null);
   const [conflitoDiaAnterior, setConflitoDiaAnterior] = useState<{
     id_saida: number;
@@ -534,11 +535,36 @@ export default function ScanScreen({ navigation, route }: Props) {
     );
   }, [feedbackVisual, feedbackColors, insets.top, insets.bottom]);
 
+  const isStaffEntrega = isStaffEntregaRole(
+    useAuthStore((s) => s.currentUser?.role as number | undefined)
+  );
+
+  const leaveScan = useCallback(() => {
+    if (isStaffEntrega) {
+      if (navigation.canGoBack()) navigation.goBack();
+      return;
+    }
+    navigation.navigate("Tabs", undefined, { pop: true });
+  }, [isStaffEntrega, navigation]);
+
+  const afterStaffOrMotoboyScan = useCallback(
+    (idSaida: number, delivery?: EntregaListItem | null) => {
+      if (isStaffEntrega) {
+        navigation.navigate("EntregaDetail", { idSaida });
+        return;
+      }
+      if (delivery) sessionHadNewScanRef.current = true;
+      runPostScanRouteFlow(idSaida, navigation, { delivery });
+    },
+    [isStaffEntrega, navigation]
+  );
+
   useFocusEffect(
     useCallback(() => {
       const sub = navigation.addListener("beforeRemove", (e) => {
         const type = e.data.action.type;
         if (type !== "GO_BACK" && type !== "POP") return;
+        if (isStaffEntrega) return;
         const state = navigation.getState();
         const below = state.routes[state.index - 1];
         if (below?.name !== "PrepareDeliveries") return;
@@ -546,7 +572,7 @@ export default function ScanScreen({ navigation, route }: Props) {
         navigation.navigate("Tabs", undefined, { pop: true });
       });
       return () => sub();
-    }, [navigation])
+    }, [isStaffEntrega, navigation])
   );
 
   const addLeitura = useCallback((ent: { id_saida: number; codigo?: string | null; servico?: string | null }) => {
@@ -556,10 +582,9 @@ export default function ScanScreen({ navigation, route }: Props) {
 
   const handlePostScanDelivery = useCallback(
     (idSaida: number, delivery?: EntregaListItem | null) => {
-      if (delivery) sessionHadNewScanRef.current = true;
-      runPostScanRouteFlow(idSaida, navigation, { delivery });
+      afterStaffOrMotoboyScan(idSaida, delivery);
     },
-    [navigation]
+    [afterStaffOrMotoboyScan]
   );
 
   const currentMotoboyId = useAuthStore((s) => s.currentUser?.motoboy_id ?? undefined);
@@ -734,6 +759,9 @@ export default function ScanScreen({ navigation, route }: Props) {
             motoboy_atual: nomeMotoboy || "outro motoboy",
             id_saida: conflitoResult.id_saida ?? 0,
             status_atual: (conflitoResult as { status_atual?: string }).status_atual,
+            staff_assume_imediato: Boolean(
+              (conflitoResult as { staff_assume_imediato?: boolean }).staff_assume_imediato
+            ),
           });
         } else if ((result as ScanSuccessLocal).entrega) {
           const sucessoResult = result as ScanSuccessLocal;
@@ -745,14 +773,16 @@ export default function ScanScreen({ navigation, route }: Props) {
             setCodigo("");
             playSound("success");
             pushFeedback("sucesso", "QR da etiqueta salvo", c);
-            handlePostScanDelivery(sucessoResult.entrega.id_saida, sucessoResult.entrega);
+            afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
             setTimeout(() => (scanLocked.current = false), SCAN_UNLOCK_MS);
             return;
           }
           if (sucessoResult.qr_alerta) {
             if (!sucessoResult.ja_existia) {
               addLeitura(sucessoResult.entrega);
-              handlePostScanDelivery(sucessoResult.entrega.id_saida, sucessoResult.entrega);
+              afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
+            } else if (isStaffEntrega) {
+              afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
             }
             setCodigo("");
             playSound("warn");
@@ -769,6 +799,9 @@ export default function ScanScreen({ navigation, route }: Props) {
             playSound("warn");
             pushFeedback("duplicado", "Código já registrado anteriormente", c);
             setCodigo("");
+            if (isStaffEntrega && sucessoResult.entrega?.id_saida) {
+              afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
+            }
             setTimeout(() => (scanLocked.current = false), SCAN_UNLOCK_DUP_MS);
             return;
           }
@@ -776,7 +809,7 @@ export default function ScanScreen({ navigation, route }: Props) {
           setCodigo("");
           playSound("success");
           pushFeedback("sucesso", "Leitura registrada", c);
-          handlePostScanDelivery(sucessoResult.entrega.id_saida, sucessoResult.entrega);
+          afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
           setTimeout(() => (scanLocked.current = false), SCAN_UNLOCK_MS);
         }
       } catch (e: unknown) {
@@ -849,7 +882,14 @@ export default function ScanScreen({ navigation, route }: Props) {
         else setLoading(false);
       }
     },
-    [addLeitura, codigosLidosSessao, pushFeedback, handlePostScanDelivery, modoRemocao]
+    [
+      addLeitura,
+      afterStaffOrMotoboyScan,
+      codigosLidosSessao,
+      isStaffEntrega,
+      pushFeedback,
+      modoRemocao,
+    ]
   );
 
   const handleBarcodeScanned = useCallback(
@@ -944,10 +984,14 @@ export default function ScanScreen({ navigation, route }: Props) {
         .includes("entregue");
       pushFeedback(
         "sucesso",
-        eraEntregue ? "Reatribuído — Em rota" : "Leitura assumida",
+        isStaffEntrega
+          ? "Pacote assumido pela operação"
+          : eraEntregue
+            ? "Reatribuído — Em rota"
+            : "Leitura assumida",
         entrega.codigo ?? String(conflito.id_saida)
       );
-      handlePostScanDelivery(conflito.id_saida, entrega);
+      afterStaffOrMotoboyScan(conflito.id_saida, entrega);
     } catch (e: unknown) {
       const { isTransferenciaAguardandoAceite } = await import("../api");
       const aguardando = isTransferenciaAguardandoAceite(e);
@@ -989,7 +1033,7 @@ export default function ScanScreen({ navigation, route }: Props) {
       pushFeedback("sucesso", "Nova saída confirmada", entrega.codigo ?? conflitoDiaAnterior.codigo);
       setConflitoDiaAnterior(null);
       scanLocked.current = false;
-      handlePostScanDelivery(idSaida, entrega);
+      afterStaffOrMotoboyScan(idSaida, entrega);
     } catch (e: unknown) {
       const msg = formatApiError(e, "Erro ao confirmar nova saída.");
       playSound("error");
@@ -998,7 +1042,7 @@ export default function ScanScreen({ navigation, route }: Props) {
     } finally {
       setConfirmandoDiaAnterior(false);
     }
-  }, [addLeitura, conflitoDiaAnterior, pushFeedback, handlePostScanDelivery]);
+  }, [addLeitura, afterStaffOrMotoboyScan, conflitoDiaAnterior, pushFeedback]);
 
   const handleCancelarDiaAnterior = useCallback(() => {
     setConflitoDiaAnterior(null);
@@ -1017,7 +1061,7 @@ export default function ScanScreen({ navigation, route }: Props) {
       pushFeedback("sucesso", "Nova saída confirmada", entrega.codigo ?? conflitoEncerrado.codigo);
       setConflitoEncerrado(null);
       scanLocked.current = false;
-      handlePostScanDelivery(idSaida, entrega);
+      afterStaffOrMotoboyScan(idSaida, entrega);
     } catch (e: unknown) {
       const msg = formatApiError(e, "Erro ao confirmar nova saída.");
       playSound("error");
@@ -1026,7 +1070,7 @@ export default function ScanScreen({ navigation, route }: Props) {
     } finally {
       setConfirmandoEncerrado(false);
     }
-  }, [addLeitura, conflitoEncerrado, pushFeedback, handlePostScanDelivery]);
+  }, [addLeitura, afterStaffOrMotoboyScan, conflitoEncerrado, pushFeedback]);
 
   const handleCancelarEncerrado = useCallback(() => {
     setConflitoEncerrado(null);
@@ -1180,9 +1224,11 @@ export default function ScanScreen({ navigation, route }: Props) {
                   : "Conflito"}
               </Text>
               <Text style={styles.modalMessage}>
-                {String(conflito?.status_atual ?? "").toLowerCase().includes("entregue")
-                  ? `Pedido já entregue pelo motoboy ${conflito?.motoboy_atual}. Deseja reassumir e colocar Em rota?`
-                  : `Pedido já atribuído ao motoboy ${conflito?.motoboy_atual}. Deseja assumir?`}
+                {conflito?.staff_assume_imediato
+                  ? `Pedido com o motoboy ${conflito?.motoboy_atual}. Ao confirmar, a operação assume na hora (sem aceite do entregador) e você poderá dar baixa.`
+                  : String(conflito?.status_atual ?? "").toLowerCase().includes("entregue")
+                    ? `Pedido já entregue pelo motoboy ${conflito?.motoboy_atual}. Deseja reassumir e colocar Em rota?`
+                    : `Pedido já atribuído ao motoboy ${conflito?.motoboy_atual}. Deseja assumir?`}
               </Text>
               <View style={styles.modalActions}>
                 <TouchableOpacity
@@ -1264,9 +1310,7 @@ export default function ScanScreen({ navigation, route }: Props) {
   return (
     <View style={styles.containerCamera}>
       <View style={[styles.headerOverlay, { top: insets.top }]}>
-        <TouchableOpacity
-          onPress={() => navigation.navigate("Tabs", undefined, { pop: true })}
-        >
+        <TouchableOpacity onPress={leaveScan}>
           <Text style={styles.backTextWhite}>← Voltar</Text>
         </TouchableOpacity>
         <Text style={styles.titleWhite}>
@@ -1367,7 +1411,7 @@ export default function ScanScreen({ navigation, route }: Props) {
           </View>
         </View>
 
-        {leiturasSession.length > 0 && (
+        {!isStaffEntrega && leiturasSession.length > 0 && (
           <TouchableOpacity
             style={[styles.btnComecarEntregar, iniciandoRota && styles.btnDisabled]}
             onPress={handleComecarEntregar}
@@ -1490,9 +1534,11 @@ export default function ScanScreen({ navigation, route }: Props) {
                 : "Conflito"}
             </Text>
             <Text style={styles.modalMessage}>
-              {String(conflito?.status_atual ?? "").toLowerCase().includes("entregue")
-                ? `Pedido já entregue pelo motoboy ${conflito?.motoboy_atual}. Deseja reassumir e colocar Em rota?`
-                : `Pedido já atribuído ao motoboy ${conflito?.motoboy_atual}. Deseja assumir?`}
+              {conflito?.staff_assume_imediato
+                ? `Pedido com o motoboy ${conflito?.motoboy_atual}. Ao confirmar, a operação assume na hora (sem aceite do entregador) e você poderá dar baixa.`
+                : String(conflito?.status_atual ?? "").toLowerCase().includes("entregue")
+                  ? `Pedido já entregue pelo motoboy ${conflito?.motoboy_atual}. Deseja reassumir e colocar Em rota?`
+                  : `Pedido já atribuído ao motoboy ${conflito?.motoboy_atual}. Deseja assumir?`}
             </Text>
             <View style={styles.modalActions}>
               <TouchableOpacity

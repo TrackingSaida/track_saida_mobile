@@ -30,10 +30,12 @@ import EnviarAvisoScreen from "../features/avisos/screens/EnviarAvisoScreen";
 import MinhasEntregasScreen from "../features/entregas/screens/MinhasEntregasScreen";
 import MinhasEntregasDiaScreen from "../features/entregas/screens/MinhasEntregasDiaScreen";
 import EntregaDetailScreen from "../features/entregas/screens/EntregaDetailScreen";
+import ScanScreen from "../features/entregas/screens/ScanScreen";
 import MeusFechamentosScreen from "../features/fechamentos/screens/MeusFechamentosScreen";
 import FechamentoDetailScreen from "../features/fechamentos/screens/FechamentoDetailScreen";
 import AvisosScreen from "../features/avisos/screens/AvisosScreen";
 import AvisoDetailScreen from "../features/avisos/screens/AvisoDetailScreen";
+import type { RootStackParamList } from "./motoboyStackTypes";
 
 export type StaffTabParamList = {
   Inicio: NavigatorScreenParams<InicioStackParamList> | undefined;
@@ -42,8 +44,15 @@ export type StaffTabParamList = {
   Mais: NavigatorScreenParams<MaisStackParamList> | undefined;
 };
 
+type StaffRootStackParamList = {
+  StaffTabs: undefined;
+  Scan: RootStackParamList["Scan"];
+  EntregaDetail: RootStackParamList["EntregaDetail"];
+};
+
 const Tab = createBottomTabNavigator<StaffTabParamList>();
 const MaisStack = createNativeStackNavigator<MaisStackParamList>();
+const StaffRootStack = createNativeStackNavigator<StaffRootStackParamList>();
 
 function MaisStackScreen({ onLogout }: { onLogout: () => Promise<void> }) {
   return (
@@ -69,7 +78,7 @@ function MaisStackScreen({ onLogout }: { onLogout: () => Promise<void> }) {
   );
 }
 
-export default function StaffNavigator({ onLogout }: { onLogout: () => Promise<void> }) {
+function StaffTabs({ onLogout }: { onLogout: () => Promise<void> }) {
   const colors = useThemeColors();
   const themeMode = useThemeStore((s) => s.theme);
   const role = useAuthStore((s) => s.currentUser?.role);
@@ -165,5 +174,17 @@ export default function StaffNavigator({ onLogout }: { onLogout: () => Promise<v
         {() => <MaisStackScreen onLogout={onLogout} />}
       </Tab.Screen>
     </Tab.Navigator>
+  );
+}
+
+export default function StaffNavigator({ onLogout }: { onLogout: () => Promise<void> }) {
+  return (
+    <StaffRootStack.Navigator screenOptions={{ headerShown: false }}>
+      <StaffRootStack.Screen name="StaffTabs">
+        {() => <StaffTabs onLogout={onLogout} />}
+      </StaffRootStack.Screen>
+      <StaffRootStack.Screen name="Scan" component={ScanScreen} />
+      <StaffRootStack.Screen name="EntregaDetail" component={EntregaDetailScreen} />
+    </StaffRootStack.Navigator>
   );
 }

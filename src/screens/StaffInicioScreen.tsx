@@ -24,6 +24,7 @@ import {
   effectivePodeDevolverPacotes,
   effectivePodeLerColeta,
   isAdminRole,
+  isStaffEntregaRole,
 } from "../utils/role";
 import type { InicioStackParamList, OperacaoStackParamList } from "../navigation/staffStackTypes";
 
@@ -45,6 +46,7 @@ export default function StaffInicioScreen({ navigation }: Props) {
   const mostrarEntrada = effectiveEntradaObrigatoria(currentUser);
   const mostrarConferencia = effectiveConferenciaSaida(currentUser);
   const mostrarDevolver = effectivePodeDevolverPacotes(currentUser);
+  const mostrarEntregar = isStaffEntregaRole(currentUser?.role as number | undefined);
   const unreadAvisos = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnreadAvisos = useAvisosUnreadStore((s) => s.refresh);
   const recusadosTotal = usePedidosRecusadosStore((s) => s.total);
@@ -149,6 +151,20 @@ export default function StaffInicioScreen({ navigation }: Props) {
         />
 
         <MenuSection label="Ações rápidas">
+          {mostrarEntregar ? (
+            <PressableMenuRow
+              compact
+              icon="bicycle-outline"
+              title="Entregar / ocorrência"
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                const root = navigation.getParent()?.getParent();
+                (root as { navigate: (a: string) => void } | undefined)?.navigate("Scan");
+              }}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+            />
+          ) : null}
           {mostrarDevolver ? (
             <PressableMenuRow
               compact
