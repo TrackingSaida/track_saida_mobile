@@ -42,6 +42,7 @@ interface AuthState {
   onSessionExpired: () => Promise<void>;
   dismissSessionExpired: () => void;
   setSessionExpiredCallback: (cb: (() => void) | null) => void;
+  patchCurrentUser: (patch: Partial<JwtClaims>) => void;
   setBiometricEnabled: (enabled: boolean) => Promise<void>;
   unlockWithBiometric: () => Promise<boolean>;
   /** @deprecated use onSessionExpired */
@@ -61,6 +62,8 @@ type MeFlagsFromAuth = Pick<
   | "devolucao_sub_base_habilitada"
   | "ignorar_coleta"
   | "modo_operacao"
+  | "motoboy_operacional_id"
+  | "motoboy_id"
 >;
 
 async function fetchMeFlagsFromAuth(token: string): Promise<Partial<MeFlagsFromAuth> | null> {
@@ -100,6 +103,13 @@ async function fetchMeFlagsFromAuth(token: string): Promise<Partial<MeFlagsFromA
     }
     if (typeof data.modo_operacao === "string" && data.modo_operacao.trim()) {
       patch.modo_operacao = data.modo_operacao.trim();
+    }
+    const me = data as { motoboy_operacional_id?: number; motoboy_id?: number };
+    if (typeof me.motoboy_operacional_id === "number" && me.motoboy_operacional_id > 0) {
+      patch.motoboy_operacional_id = me.motoboy_operacional_id;
+    }
+    if (typeof me.motoboy_id === "number" && me.motoboy_id > 0) {
+      patch.motoboy_id = me.motoboy_id;
     }
     return Object.keys(patch).length ? patch : null;
   } catch {
@@ -270,7 +280,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     try {
       const claims = get().currentUser;
-      const motoboyId = Number(claims?.motoboy_id ?? 0);
+      const { getEntregaActorMotoboyId } = await import("../utils/role");
+      const motoboyId = getEntregaActorMotoboyId(claims) ?? 0;
       if (motoboyId > 0) {
         const { clearAllCargoSnapshotsForMotoboy } = await import("./cargoSnapshotStore");
         await clearAllCargoSnapshotsForMotoboy(motoboyId);
@@ -326,6 +337,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   setSessionExpiredCallback: (cb: (() => void) | null) => {
     sessionExpiredCallback = cb;
+  },
+
+  patchCurrentUser: (patch: Partial<JwtClaims>) => {
+    const current = get().currentUser;
+    if (!current) return;
+    set({ currentUser: { ...current, ...patch } });
   },
 
   setBiometricEnabled: async (enabled: boolean) => {

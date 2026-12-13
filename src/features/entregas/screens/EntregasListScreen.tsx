@@ -22,6 +22,7 @@ import type { CompositeScreenProps } from "@react-navigation/native";
 import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { MotoboyRootStackParamList, MotoboyTabParamList } from "../../../navigation/motoboyStackTypes";
+import type { StaffRootStackParamList } from "../../../navigation/staffStackTypes";
 import { useThemeColors } from "../../../theme/colors";
 import {
   confirmarSaidaSessoes,
@@ -105,7 +106,7 @@ import CompactStaffHeader from "../../../components/ui/CompactStaffHeader";
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MotoboyTabParamList, "Entregas">,
-  NativeStackScreenProps<MotoboyRootStackParamList>
+  NativeStackScreenProps<MotoboyRootStackParamList & StaffRootStackParamList>
 >;
 
 type Tab = "pendente" | "finalizadas" | "ausentes";

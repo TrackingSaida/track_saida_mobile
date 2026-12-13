@@ -39,6 +39,23 @@ export function isStaffEntregaRole(role: number | undefined): boolean {
   return isAdminOperadorRole(role);
 }
 
+/** ID do motoboy usado nas APIs de entrega/rota (motoboy real ou operacional do staff). */
+export function getEntregaActorMotoboyId(claims: JwtClaims | null | undefined): number | null {
+  if (!claims) return null;
+  const r = asRole(claims.role);
+  if (isStaffEntregaRole(r)) {
+    // Staff: só Motoboy operacional — não usar motoboy_id residual do JWT.
+    const operacional = Number(claims.motoboy_operacional_id ?? 0);
+    return operacional > 0 ? operacional : null;
+  }
+  if (isMotoboyRole(r)) {
+    const id = Number(claims.motoboy_id ?? 0);
+    return id > 0 ? id : null;
+  }
+  const id = Number(claims.motoboy_id ?? 0);
+  return id > 0 ? id : null;
+}
+
 /**
  * Leitura de saídas / consulta: staff (0–3) sempre pode na UI; motoboy segue flag do token.
  */

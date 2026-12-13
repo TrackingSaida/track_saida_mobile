@@ -42,9 +42,12 @@ function dispatchToEntregasList(navigation: NavigationProp<ParamListBase>): void
     return;
   }
 
-  if (navigation.canGoBack()) {
-    navigation.goBack();
-  }
+  navigation.navigate("EntregasList", { initialTab: "pendente" });
+}
+
+/** Lista de entregas após bipagem / Começar entrega. */
+export function navigateToEntregasList(navigation: NavigationProp<ParamListBase>): void {
+  dispatchToEntregasList(navigation);
 }
 
 /**

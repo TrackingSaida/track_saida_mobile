@@ -1,3 +1,8 @@
+import type {
+  MotoboyEntregasTabParams,
+  MotoboyRootStackParamList,
+} from "./motoboyStackTypes";
+
 export type ConferenciaSaidaParams =
   | {
       initialAba?: "pendente" | "reconferir" | "conferida";
@@ -118,3 +123,20 @@ export type GestaoStackParamList = {
 export type StaffStackParamList = InicioStackParamList &
   OperacaoStackParamList &
   GestaoStackParamList;
+
+/** Fluxo de carga/entrega do staff (mesmas telas profundas do motoboy). */
+export type StaffEntregaFlowScreens = Pick<
+  MotoboyRootStackParamList,
+  | "PrepareDeliveries"
+  | "RouteBuilder"
+  | "DeliverScan"
+  | "RotasHistorico"
+  | "RotaCargaHistorico"
+>;
+
+export type StaffRootStackParamList = {
+  StaffTabs: undefined;
+  Scan: MotoboyRootStackParamList["Scan"];
+  EntregaDetail: MotoboyRootStackParamList["EntregaDetail"];
+  EntregasList: MotoboyEntregasTabParams;
+} & StaffEntregaFlowScreens;
