@@ -27,7 +27,7 @@ import SettingsSection from "../components/settings/SettingsSection";
 import SettingsToggleRow from "../components/settings/SettingsToggleRow";
 import SettingsValueRow from "../components/settings/SettingsValueRow";
 import SettingsChoiceSheet from "../components/settings/SettingsChoiceSheet";
-import { isMotoboyRole, isStaffOperacaoRole } from "../utils/role";
+import { isMotoboyRole, isStaffEntregaRole, isStaffOperacaoRole } from "../utils/role";
 import type { MaisStackParamList } from "./MaisScreen";
 import {
   clearSearchCityCaches,
@@ -127,7 +127,8 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
   const estadoPadrao = useMotoboyPrefsStore((s) => s.estadoPadrao);
   const setCidadePadrao = useMotoboyPrefsStore((s) => s.setCidadePadrao);
   const colors = useThemeColors();
-  const showOperacao = isMotoboyRole(role);
+  const loadForCurrentUser = useMotoboyPrefsStore((s) => s.loadForCurrentUser);
+  const showOperacao = isMotoboyRole(role) || isStaffEntregaRole(role);
   const showStaffNotif = isStaffOperacaoRole(role);
   const [biometricEnabled, setBiometricEnabledLocal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -141,6 +142,11 @@ export default function ConfiguracoesScreen({ navigation }: Props) {
   useEffect(() => {
     getBiometricEnabled().then((enabled) => setBiometricEnabledLocal(enabled));
   }, []);
+
+  useEffect(() => {
+    if (!showOperacao) return;
+    void loadForCurrentUser();
+  }, [showOperacao, loadForCurrentUser]);
 
   useEffect(() => {
     void getNotifPrefs()
