@@ -27,6 +27,8 @@ import {
   isStaffEntregaRole,
 } from "../utils/role";
 import type { InicioStackParamList, OperacaoStackParamList } from "../navigation/staffStackTypes";
+import { openStaffEntregaScan } from "../features/entregas/utils/staffEntregaBootstrap";
+import type { NavigationProp, ParamListBase } from "@react-navigation/native";
 
 type Props = NativeStackScreenProps<InicioStackParamList, "StaffInicio">;
 
@@ -221,8 +223,8 @@ export default function StaffInicioScreen({ navigation }: Props) {
               title="Entregar / ocorrência"
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                const root = navigation.getParent()?.getParent();
-                (root as { navigate: (a: string) => void } | undefined)?.navigate("Scan");
+                const root = navigation.getParent()?.getParent() as NavigationProp<ParamListBase> | undefined;
+                if (root) void openStaffEntregaScan(root);
               }}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}

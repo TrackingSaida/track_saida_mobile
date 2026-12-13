@@ -69,6 +69,7 @@ import { getNetworkState } from "../services/outbox/networkStatus";
 import { useOutboxStore } from "./outboxStore";
 import type { OutboxDeliveryAction } from "../services/outbox/types";
 import { useAuthStore } from "./authStore";
+import { getEntregaActorMotoboyId } from "../utils/role";
 import {
   cargoSignature,
   loadCargoSnapshot,
@@ -406,7 +407,7 @@ function withAddress(d: EntregaListItem): boolean {
 
 function cargoAuthScope(): { motoboyId: number; subBase: string } | null {
   const user = useAuthStore.getState().currentUser;
-  const motoboyId = Number(user?.motoboy_id ?? 0);
+  const motoboyId = getEntregaActorMotoboyId(user) ?? 0;
   if (!motoboyId || motoboyId <= 0) return null;
   return { motoboyId, subBase: String(user?.sub_base || "default") };
 }

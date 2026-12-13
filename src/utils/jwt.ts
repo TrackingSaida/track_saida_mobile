@@ -12,6 +12,8 @@ export interface JwtClaims {
   modo_operacao?: string;
   owner_valor?: string;
   motoboy_id?: number;
+  /** Entregador operacional do staff (baixa/ocorrência na rua). */
+  motoboy_operacional_id?: number;
   pode_ler_coleta?: boolean;
   /** Motoboy pode realizar coleta (e devolução, com config do owner). */
   pode_realizar_coleta?: boolean;

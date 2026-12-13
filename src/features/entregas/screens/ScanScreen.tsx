@@ -33,6 +33,9 @@ import { useAuthStore } from "../../../store/authStore";
 import { effectivePodeDigitarCodigoManual, effectivePodeCriarAvulsoSaida, effectiveAvulsoExigeFoto, effectiveAvulsoPermitirFotos, effectiveConfirmacaoSaidaSessoes, ownerExigeSelecaoAvulso, isStaffEntregaRole } from "../../../utils/role";
 import { playSound } from "../../../utils/sound";
 import { deliveryNeedsAddressForRoute, runPostScanRouteFlow } from "../utils/postScanRouteFlow";
+import { navigateToEntregasList } from "../utils/navigationHelpers";
+import { bootstrapStaffEntregaOperacional } from "../utils/staffEntregaBootstrap";
+import { getEntregaActorMotoboyId } from "../../../utils/role";
 import type { EntregaListItem } from "../types";
 import AvulsoLancamentoModal from "../../operacao/components/AvulsoLancamentoModal";
 import AvulsoSelecionarModal from "../../operacao/components/AvulsoSelecionarModal";
@@ -538,6 +541,7 @@ export default function ScanScreen({ navigation, route }: Props) {
   const isStaffEntrega = isStaffEntregaRole(
     useAuthStore((s) => s.currentUser?.role as number | undefined)
   );
+  const [staffScanReady, setStaffScanReady] = useState(!isStaffEntrega);
 
   const leaveScan = useCallback(() => {
     if (isStaffEntrega) {
@@ -549,14 +553,39 @@ export default function ScanScreen({ navigation, route }: Props) {
 
   const afterStaffOrMotoboyScan = useCallback(
     (idSaida: number, delivery?: EntregaListItem | null) => {
-      if (isStaffEntrega) {
-        navigation.navigate("EntregaDetail", { idSaida });
-        return;
-      }
       if (delivery) sessionHadNewScanRef.current = true;
       runPostScanRouteFlow(idSaida, navigation, { delivery });
     },
-    [isStaffEntrega, navigation]
+    [navigation]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isStaffEntrega) {
+        setStaffScanReady(true);
+        return;
+      }
+      let cancelled = false;
+      const alreadyReady =
+        getEntregaActorMotoboyId(useAuthStore.getState().currentUser) != null;
+      if (!alreadyReady) {
+        setStaffScanReady(false);
+      }
+      void bootstrapStaffEntregaOperacional().then((result) => {
+        if (cancelled) return;
+        if (!result.ok) {
+          setStaffScanReady(false);
+          Alert.alert(result.title, result.message, [
+            { text: "OK", onPress: () => leaveScan() },
+          ]);
+          return;
+        }
+        setStaffScanReady(true);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [isStaffEntrega, leaveScan])
   );
 
   useFocusEffect(
@@ -587,7 +616,7 @@ export default function ScanScreen({ navigation, route }: Props) {
     [afterStaffOrMotoboyScan]
   );
 
-  const currentMotoboyId = useAuthStore((s) => s.currentUser?.motoboy_id ?? undefined);
+  const currentMotoboyId = useAuthStore((s) => getEntregaActorMotoboyId(s.currentUser) ?? undefined);
   const modoRemocao = useModoRemoverLeitura(
     { fluxo: "saida", motoboyId: currentMotoboyId ?? undefined },
     {
@@ -665,6 +694,7 @@ export default function ScanScreen({ navigation, route }: Props) {
 
   const scannerAtivo =
     isFocused &&
+    staffScanReady &&
     !listaExpandida &&
     !modoManual &&
     !showAvulsoModal &&
@@ -675,6 +705,7 @@ export default function ScanScreen({ navigation, route }: Props) {
 
   const processarCodigo = useCallback(
     async (raw: string, origem: ScanOrigem = "camera") => {
+      if (isStaffEntrega && !staffScanReady) return;
       const rawTrim = String(raw || "").trim();
       if (!rawTrim || scanLocked.current) return;
       const cls = classifyCodigoParaOperacao(rawTrim);
@@ -781,8 +812,6 @@ export default function ScanScreen({ navigation, route }: Props) {
             if (!sucessoResult.ja_existia) {
               addLeitura(sucessoResult.entrega);
               afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
-            } else if (isStaffEntrega) {
-              afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
             }
             setCodigo("");
             playSound("warn");
@@ -799,9 +828,6 @@ export default function ScanScreen({ navigation, route }: Props) {
             playSound("warn");
             pushFeedback("duplicado", "Código já registrado anteriormente", c);
             setCodigo("");
-            if (isStaffEntrega && sucessoResult.entrega?.id_saida) {
-              afterStaffOrMotoboyScan(sucessoResult.entrega.id_saida, sucessoResult.entrega);
-            }
             setTimeout(() => (scanLocked.current = false), SCAN_UNLOCK_DUP_MS);
             return;
           }
@@ -889,6 +915,7 @@ export default function ScanScreen({ navigation, route }: Props) {
       isStaffEntrega,
       pushFeedback,
       modoRemocao,
+      staffScanReady,
     ]
   );
 
@@ -906,6 +933,7 @@ export default function ScanScreen({ navigation, route }: Props) {
   );
 
   const handleScanManual = async () => {
+    if (isStaffEntrega && !staffScanReady) return;
     const c = codigo.trim();
     if (!c) {
       Alert.alert("Atenção", "Digite o código.");
@@ -1101,7 +1129,7 @@ export default function ScanScreen({ navigation, route }: Props) {
         if (totalPend <= 0) {
           clearLeituras();
           setRotaIniciada(true);
-          navigation.navigate("Tabs", { screen: "Entregas" });
+          navigateToEntregasList(navigation);
           return;
         }
         const resposta = await confirmarSaidaSessoes({
@@ -1111,7 +1139,7 @@ export default function ScanScreen({ navigation, route }: Props) {
         clearLeituras();
         setRotaIniciada(true);
         if ((resposta.total_confirmado ?? 0) <= 0) {
-          navigation.navigate("Tabs", { screen: "Entregas" });
+          navigateToEntregasList(navigation);
           return;
         }
       } else {
@@ -1123,7 +1151,7 @@ export default function ScanScreen({ navigation, route }: Props) {
       if (roteirizacaoHabilitada) {
         setShowPrepararRotaModal(true);
       } else {
-        navigation.navigate("Tabs", { screen: "Entregas" });
+        navigateToEntregasList(navigation);
       }
     } catch (e: unknown) {
       const msg = formatApiError(e, "Erro ao iniciar rota.");
@@ -1146,7 +1174,7 @@ export default function ScanScreen({ navigation, route }: Props) {
 
   const handleIrParaPendentes = () => {
     setShowPrepararRotaModal(false);
-    navigation.navigate("Tabs", { screen: "Entregas" });
+    navigateToEntregasList(navigation);
   };
 
   const avulsoModal = (
@@ -1388,6 +1416,12 @@ export default function ScanScreen({ navigation, route }: Props) {
         </View>
       ) : null}
 
+      {isStaffEntrega && !staffScanReady ? (
+        <View style={[styles.processingChip, { top: insets.top + 120 }]} pointerEvents="none">
+          <Text style={styles.processingChipText}>Preparando entrega…</Text>
+        </View>
+      ) : null}
+
       {cameraBusy ? (
         <View style={[styles.processingChip, { top: insets.top + 120 }]} pointerEvents="none">
           <Text style={styles.processingChipText}>Lendo…</Text>
@@ -1411,7 +1445,7 @@ export default function ScanScreen({ navigation, route }: Props) {
           </View>
         </View>
 
-        {!isStaffEntrega && leiturasSession.length > 0 && (
+        {leiturasSession.length > 0 && (
           <TouchableOpacity
             style={[styles.btnComecarEntregar, iniciandoRota && styles.btnDisabled]}
             onPress={handleComecarEntregar}

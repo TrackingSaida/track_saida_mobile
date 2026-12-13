@@ -16,6 +16,8 @@ import {
   isStaffEntregaRole,
 } from "../utils/role";
 import type { OperacaoStackParamList } from "../navigation/staffStackTypes";
+import { openStaffEntregaScan } from "../features/entregas/utils/staffEntregaBootstrap";
+import type { NavigationProp, ParamListBase } from "@react-navigation/native";
 
 type Props = NativeStackScreenProps<OperacaoStackParamList, "StaffOperacao">;
 
@@ -55,8 +57,9 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
 
   const goEntregar = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const root = navigation.getParent()?.getParent();
-    (root as { navigate: (a: string) => void } | undefined)?.navigate("Scan");
+    const root = navigation.getParent()?.getParent() as NavigationProp<ParamListBase> | undefined;
+    if (!root) return;
+    void openStaffEntregaScan(root);
   };
 
   const headerGradient: readonly [string, string] = [

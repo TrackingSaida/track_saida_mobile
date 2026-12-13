@@ -66,7 +66,13 @@ function sanitizePrefsSuffix(value: string): string {
 
 export function buildMotoboyPrefsKey(claims: JwtClaims | null | undefined): string | null {
   if (!claims) return null;
-  const motoboyId = claims.motoboy_id != null ? String(claims.motoboy_id) : "";
+  const actorId =
+    claims.motoboy_operacional_id != null
+      ? String(claims.motoboy_operacional_id)
+      : claims.motoboy_id != null
+        ? String(claims.motoboy_id)
+        : "";
+  const motoboyId = actorId;
   const username = (claims.username as string | undefined) || "";
   const sub = typeof claims.sub === "string" ? claims.sub : "";
   const suffix = sanitizePrefsSuffix(motoboyId || username || sub);

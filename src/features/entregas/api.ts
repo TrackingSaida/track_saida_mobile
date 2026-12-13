@@ -1011,3 +1011,19 @@ export async function getRotaCargaEventos(dataRef?: string): Promise<RotaCargaEv
     itens: Array.isArray(data?.itens) ? data.itens : [],
   };
 }
+
+export type EnsureMotoboyOperacionalResponse = {
+  ok?: boolean;
+  motoboy_id: number;
+  motoboy_operacional_id?: number;
+  created?: boolean;
+  sub_base?: string;
+};
+
+/** Garante motoboy operacional do staff (entrega/ocorrência na rua). */
+export async function ensureStaffMotoboyOperacional(): Promise<EnsureMotoboyOperacionalResponse> {
+  const { data } = await client.post<EnsureMotoboyOperacionalResponse>(
+    "/mobile/staff/motoboy-operacional/ensure"
+  );
+  return data;
+}

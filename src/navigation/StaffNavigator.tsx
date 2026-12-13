@@ -35,7 +35,14 @@ import MeusFechamentosScreen from "../features/fechamentos/screens/MeusFechament
 import FechamentoDetailScreen from "../features/fechamentos/screens/FechamentoDetailScreen";
 import AvisosScreen from "../features/avisos/screens/AvisosScreen";
 import AvisoDetailScreen from "../features/avisos/screens/AvisoDetailScreen";
-import type { RootStackParamList } from "./motoboyStackTypes";
+import EntregasListScreen from "../features/entregas/screens/EntregasListScreen";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import PrepareDeliveriesScreen from "../features/entregas/screens/PrepareDeliveriesScreen";
+import DeliverScanScreen from "../features/entregas/screens/DeliverScanScreen";
+import RouteBuilderScreen from "../screens/RouteBuilderScreen";
+import RotasHistoricoScreen from "../features/home/screens/RotasHistoricoScreen";
+import RotaCargaHistoricoScreen from "../features/entregas/screens/RotaCargaHistoricoScreen";
+import type { StaffRootStackParamList } from "./staffStackTypes";
 
 export type StaffTabParamList = {
   Inicio: NavigatorScreenParams<InicioStackParamList> | undefined;
@@ -44,11 +51,11 @@ export type StaffTabParamList = {
   Mais: NavigatorScreenParams<MaisStackParamList> | undefined;
 };
 
-type StaffRootStackParamList = {
-  StaffTabs: undefined;
-  Scan: RootStackParamList["Scan"];
-  EntregaDetail: RootStackParamList["EntregaDetail"];
-};
+function StaffEntregasListRoute(
+  props: NativeStackScreenProps<StaffRootStackParamList, "EntregasList">
+) {
+  return <EntregasListScreen navigation={props.navigation as never} route={props.route as never} />;
+}
 
 const Tab = createBottomTabNavigator<StaffTabParamList>();
 const MaisStack = createNativeStackNavigator<MaisStackParamList>();
@@ -184,6 +191,12 @@ export default function StaffNavigator({ onLogout }: { onLogout: () => Promise<v
         {() => <StaffTabs onLogout={onLogout} />}
       </StaffRootStack.Screen>
       <StaffRootStack.Screen name="Scan" component={ScanScreen} />
+      <StaffRootStack.Screen name="EntregasList" component={StaffEntregasListRoute} />
+      <StaffRootStack.Screen name="PrepareDeliveries" component={PrepareDeliveriesScreen} />
+      <StaffRootStack.Screen name="RouteBuilder" component={RouteBuilderScreen} />
+      <StaffRootStack.Screen name="DeliverScan" component={DeliverScanScreen} />
+      <StaffRootStack.Screen name="RotasHistorico" component={RotasHistoricoScreen} />
+      <StaffRootStack.Screen name="RotaCargaHistorico" component={RotaCargaHistoricoScreen} />
       <StaffRootStack.Screen name="EntregaDetail" component={EntregaDetailScreen} />
     </StaffRootStack.Navigator>
   );
