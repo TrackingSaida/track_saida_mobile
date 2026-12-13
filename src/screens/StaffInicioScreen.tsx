@@ -27,7 +27,10 @@ import {
   isStaffEntregaRole,
 } from "../utils/role";
 import type { InicioStackParamList, OperacaoStackParamList } from "../navigation/staffStackTypes";
-import { openStaffEntregaScan } from "../features/entregas/utils/staffEntregaBootstrap";
+import {
+  openStaffEntregaScan,
+  openStaffEntregasList,
+} from "../features/entregas/utils/staffEntregaBootstrap";
 import type { NavigationProp, ParamListBase } from "@react-navigation/native";
 
 type Props = NativeStackScreenProps<InicioStackParamList, "StaffInicio">;
@@ -220,11 +223,24 @@ export default function StaffInicioScreen({ navigation }: Props) {
             <PressableMenuRow
               compact
               icon="bicycle-outline"
-              title="Entregar / ocorrência"
+              title="Escanear para entregar"
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 const root = navigation.getParent()?.getParent() as NavigationProp<ParamListBase> | undefined;
                 if (root) void openStaffEntregaScan(root);
+              }}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+            />
+          ) : null}
+          {mostrarEntregar ? (
+            <PressableMenuRow
+              compact
+              icon="list-outline"
+              title="Entregas pendentes"
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                void openStaffEntregasList(navigation);
               }}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}
