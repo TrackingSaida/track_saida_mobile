@@ -35,8 +35,6 @@ import MeusFechamentosScreen from "../features/fechamentos/screens/MeusFechament
 import FechamentoDetailScreen from "../features/fechamentos/screens/FechamentoDetailScreen";
 import AvisosScreen from "../features/avisos/screens/AvisosScreen";
 import AvisoDetailScreen from "../features/avisos/screens/AvisoDetailScreen";
-import EntregasListScreen from "../features/entregas/screens/EntregasListScreen";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import PrepareDeliveriesScreen from "../features/entregas/screens/PrepareDeliveriesScreen";
 import DeliverScanScreen from "../features/entregas/screens/DeliverScanScreen";
 import RouteBuilderScreen from "../screens/RouteBuilderScreen";
@@ -50,12 +48,6 @@ export type StaffTabParamList = {
   Gestao: NavigatorScreenParams<GestaoStackParamList> | undefined;
   Mais: NavigatorScreenParams<MaisStackParamList> | undefined;
 };
-
-function StaffEntregasListRoute(
-  props: NativeStackScreenProps<StaffRootStackParamList, "EntregasList">
-) {
-  return <EntregasListScreen navigation={props.navigation as never} route={props.route as never} />;
-}
 
 const Tab = createBottomTabNavigator<StaffTabParamList>();
 const MaisStack = createNativeStackNavigator<MaisStackParamList>();
@@ -191,7 +183,6 @@ export default function StaffNavigator({ onLogout }: { onLogout: () => Promise<v
         {() => <StaffTabs onLogout={onLogout} />}
       </StaffRootStack.Screen>
       <StaffRootStack.Screen name="Scan" component={ScanScreen} />
-      <StaffRootStack.Screen name="EntregasList" component={StaffEntregasListRoute} />
       <StaffRootStack.Screen name="PrepareDeliveries" component={PrepareDeliveriesScreen} />
       <StaffRootStack.Screen name="RouteBuilder" component={RouteBuilderScreen} />
       <StaffRootStack.Screen name="DeliverScan" component={DeliverScanScreen} />

@@ -1,6 +1,7 @@
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import StaffInicioScreen from "../screens/StaffInicioScreen";
+import EntregasListScreen from "../features/entregas/screens/EntregasListScreen";
 import ConsultaCodigosScreen from "../features/operacao/screens/ConsultaCodigosScreen";
 import PedidosRecusadosScreen from "../features/operacao/screens/PedidosRecusadosScreen";
 import DevolverPacotesScreen from "../features/entregas/screens/DevolverPacotesScreen";
@@ -22,6 +23,7 @@ export default function InicioStack() {
       }}
     >
       <Stack.Screen name="StaffInicio" component={StaffInicioScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="EntregasList" component={EntregasListScreen} options={{ headerShown: false }} />
       <Stack.Screen name="PedidosRecusados" component={PedidosRecusadosScreen} options={{ headerShown: false }} />
       <Stack.Screen name="DevolverPacotes" component={DevolverPacotesScreen} options={{ headerShown: false }} />
       <Stack.Screen name="ConsultaCodigos" component={ConsultaCodigosScreen} options={{ headerShown: false }} />

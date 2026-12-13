@@ -45,6 +45,7 @@ export type AcompanharRegiaoDiaParams = {
 
 export type InicioStackParamList = {
   StaffInicio: undefined;
+  EntregasList: MotoboyEntregasTabParams;
   PedidosRecusados: undefined;
   DevolverPacotes: undefined;
   ConsultaCodigos:
@@ -103,6 +104,7 @@ export type ColetasFluxoParamList = {
 
 export type OperacaoStackParamList = {
   StaffOperacao: undefined;
+  EntregasList: MotoboyEntregasTabParams;
   LeituraSaidas: { resumeAvulso?: boolean } | undefined;
   LeituraEntradas: undefined;
   LeiturasEntrada: undefined;
@@ -135,8 +137,12 @@ export type StaffEntregaFlowScreens = Pick<
 >;
 
 export type StaffRootStackParamList = {
-  StaffTabs: undefined;
+  StaffTabs:
+    | {
+        screen?: "Inicio" | "Operacao" | "Gestao" | "Mais";
+        params?: { screen?: string; params?: object };
+      }
+    | undefined;
   Scan: MotoboyRootStackParamList["Scan"];
   EntregaDetail: MotoboyRootStackParamList["EntregaDetail"];
-  EntregasList: MotoboyEntregasTabParams;
 } & StaffEntregaFlowScreens;

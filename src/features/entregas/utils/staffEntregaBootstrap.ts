@@ -82,3 +82,13 @@ export async function openStaffEntregaScan(navigation: NavigationProp<ParamListB
   navigation.navigate("Scan");
   return true;
 }
+
+export async function openStaffEntregasList(navigation: NavigationProp<ParamListBase>): Promise<boolean> {
+  const result = await bootstrapStaffEntregaOperacional();
+  if (!result.ok) {
+    Alert.alert(result.title, result.message);
+    return false;
+  }
+  navigation.navigate("EntregasList", { initialTab: "pendente" });
+  return true;
+}

@@ -16,7 +16,10 @@ import {
   isStaffEntregaRole,
 } from "../utils/role";
 import type { OperacaoStackParamList } from "../navigation/staffStackTypes";
-import { openStaffEntregaScan } from "../features/entregas/utils/staffEntregaBootstrap";
+import {
+  openStaffEntregaScan,
+  openStaffEntregasList,
+} from "../features/entregas/utils/staffEntregaBootstrap";
 import type { NavigationProp, ParamListBase } from "@react-navigation/native";
 
 type Props = NativeStackScreenProps<OperacaoStackParamList, "StaffOperacao">;
@@ -55,11 +58,19 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
     });
   };
 
+  const staffEntregaRoot = () =>
+    navigation.getParent()?.getParent() as NavigationProp<ParamListBase> | undefined;
+
   const goEntregar = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const root = navigation.getParent()?.getParent() as NavigationProp<ParamListBase> | undefined;
+    const root = staffEntregaRoot();
     if (!root) return;
     void openStaffEntregaScan(root);
+  };
+
+  const goEntregasPendentes = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void openStaffEntregasList(navigation);
   };
 
   const headerGradient: readonly [string, string] = [
@@ -152,9 +163,17 @@ export default function StaffOperacaoScreen({ navigation }: Props) {
           <MenuSection label="Entregas">
             <PressableMenuRow
               icon="bicycle-outline"
-              title="Entregar / ocorrência"
-              subtitle="Baixa e ausência pela operação"
+              title="Escanear para entregar"
+              subtitle="Bipar pacotes e começar a entrega"
               onPress={goEntregar}
+              iconColor={colors.primary}
+              iconSoftBg={colors.primarySoft}
+            />
+            <PressableMenuRow
+              icon="list-outline"
+              title="Entregas pendentes"
+              subtitle="Continuar baixa, ocorrência e rota"
+              onPress={goEntregasPendentes}
               iconColor={colors.primary}
               iconSoftBg={colors.primarySoft}
               isLast
