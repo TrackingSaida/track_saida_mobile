@@ -40,7 +40,10 @@ import { isTransientRefreshError } from "../services/apiClient";
 import { inferCoordPrecision, isValidGeocodeCoords } from "../features/entregas/utils/geocode";
 import { isOcorrenciaExibicao, LABEL_OCORRENCIA } from "../features/entregas/utils/ocorrenciaLabels";
 import { geocodeAddressStrict } from "../features/entregas/utils/geocodeStrict";
-import { mergeEntregaPreservingCampos } from "../features/entregas/utils/camposObrigatoriosUtils";
+import {
+  mergeEntregaPreservingCampos,
+  overlayCamposObrigatorios,
+} from "../features/entregas/utils/camposObrigatoriosUtils";
 import {
   clusterRouteOrderByAddress,
   findInRouteByQuery as findInRouteByQueryUtil,
@@ -643,14 +646,24 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
       const idx = state.pendingDeliveries.findIndex((d) => d.id_saida === delivery.id_saida);
       const list =
         idx >= 0
-          ? state.pendingDeliveries.map((d, i) => (i === idx ? { ...d, ...delivery } : d))
+          ? state.pendingDeliveries.map((d, i) =>
+              i === idx ? mergeEntregaPreservingCampos(d, delivery) : d
+            )
           : [delivery, ...state.pendingDeliveries];
       return {
         pendingDeliveries: list,
         deliveriesWithAddress: list.filter(withAddress),
         deliveriesWithoutAddress: list.filter((d) => !withAddress(d)),
+        routeDeliveries: state.routeDeliveries.map((d) =>
+          d.id_saida === delivery.id_saida ? overlayCamposObrigatorios(d, delivery) : d
+        ),
+        selectedDelivery:
+          state.selectedDelivery?.id_saida === delivery.id_saida
+            ? overlayCamposObrigatorios(state.selectedDelivery, delivery)
+            : state.selectedDelivery,
       };
     });
+    schedulePersistCargoSnapshot(get().pendingDeliveries);
   },
 
   saveAddress: async (idSaida, body) => {

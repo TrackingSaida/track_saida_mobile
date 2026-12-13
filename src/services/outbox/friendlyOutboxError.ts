@@ -31,6 +31,9 @@ export function friendlyOutboxErrorText(
     if (/MAX_FOTOS_EVENTO/i.test(sanitized)) {
       return "Limite de 3 fotos atingido. Toque em Tentar de novo.";
     }
+    if (/CAMPOS_OBRIGATORIOS/i.test(sanitized) || /dados obrigatórios da baixa/i.test(sanitized)) {
+      return "Informe os dados obrigatórios da baixa.";
+    }
     if (/timeout|etimedout|econnaborted/i.test(sanitized)) {
       return "Tempo esgotado. Verifique a conexão e tente de novo.";
     }

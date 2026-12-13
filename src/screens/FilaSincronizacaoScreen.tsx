@@ -29,6 +29,7 @@ import {
   discardAllFailedOutboxActions,
 } from "../services/outbox/syncEngine";
 import {
+  isCamposPendentesOutbox,
   isColetaOutboxKind,
   type OutboxActionKind,
   type OutboxDeliveryAction,
@@ -37,6 +38,8 @@ import { transferirBaseColeta } from "../features/operacao/coletasApi";
 import { isOnline } from "../services/outbox/networkStatus";
 import { formatApiError } from "../utils/formatApiError";
 import { friendlyOutboxActionError } from "../services/outbox/friendlyOutboxError";
+import FormEntregaConcluida from "../features/entregas/components/FormEntregaConcluida";
+import FormAusenteModal from "../features/entregas/components/FormAusenteModal";
 
 type Props = NativeStackScreenProps<MaisStackParamList, "FilaSincronizacao">;
 
@@ -63,11 +66,12 @@ function labelKind(kind: OutboxActionKind): string {
   }
 }
 
-function labelState(state: OutboxDeliveryAction["state"]): string {
-  if (state === "pending") return "Pendente";
-  if (state === "syncing") return "Enviando";
-  if (state === "failed") return "Com erro";
-  return state;
+function labelState(action: OutboxDeliveryAction): string {
+  if (action.camposPendentes) return "Falta comprovante";
+  if (action.state === "pending") return "Pendente";
+  if (action.state === "syncing") return "Enviando";
+  if (action.state === "failed") return "Com erro";
+  return action.state;
 }
 
 function titleForAction(action: OutboxDeliveryAction): string {
@@ -86,6 +90,9 @@ function titleForAction(action: OutboxDeliveryAction): string {
   }
   if (action.kind === "coleta_finalizar") {
     return action.finalizarModo === "sem_volume" ? "Finalizar · sem volume" : "Finalizar coleta";
+  }
+  if (action.codigo?.trim()) {
+    return action.codigo.trim();
   }
   if (action.idSaidas?.length) {
     return action.idSaidas.length === 1
@@ -107,6 +114,7 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
   const [actions, setActions] = useState<OutboxDeliveryAction[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [formAction, setFormAction] = useState<OutboxDeliveryAction | null>(null);
 
   const load = useCallback(async () => {
     await hydrateTransfer();
@@ -203,7 +211,9 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
     [colors, insets.bottom]
   );
 
-  const failedCount = actions.filter((a) => a.state === "failed").length;
+  const failedCount = actions.filter(
+    (a) => a.state === "failed" && !isCamposPendentesOutbox(a)
+  ).length;
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -423,14 +433,24 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
             {actions.map((action) => {
               const canDiscard =
                 action.state !== "syncing" &&
+                !isCamposPendentesOutbox(action) &&
                 (isColetaOutboxKind(action.kind) || action.state === "failed");
               return (
               <View key={action.actionId} style={styles.card}>
-                <Text style={styles.cardTitle}>{titleForAction(action)}</Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (action.camposPendentes && (action.kind === "entregue" || action.kind === "ausente")) {
+                      setFormAction(action);
+                    }
+                  }}
+                  disabled={!action.camposPendentes}
+                >
+                  <Text style={styles.cardTitle}>{titleForAction(action)}</Text>
+                </TouchableOpacity>
                 <Text style={styles.cardMeta}>
                   {labelKind(action.kind)}
                   {action.baseNome ? ` · ${action.baseNome}` : ""}
-                  {` · ${labelState(action.state)}`}
+                  {` · ${labelState(action)}`}
                   {action.attempts > 0 ? ` · tentativas ${action.attempts}` : ""}
                 </Text>
                 {action.lastError ? (
@@ -446,12 +466,23 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
                   <TouchableOpacity
                     style={styles.actionBtn}
                     disabled={busyId != null || isSyncing || action.state === "syncing"}
-                    onPress={() => void onRetry(action.actionId)}
+                    onPress={() => {
+                      if (
+                        action.camposPendentes &&
+                        (action.kind === "entregue" || action.kind === "ausente")
+                      ) {
+                        setFormAction(action);
+                        return;
+                      }
+                      void onRetry(action.actionId);
+                    }}
                   >
                     {busyId === action.actionId ? (
                       <ActivityIndicator color={colors.primaryContrast} size="small" />
                     ) : (
-                      <Text style={styles.actionBtnText}>Tentar de novo</Text>
+                      <Text style={styles.actionBtnText}>
+                        {action.camposPendentes ? "Completar comprovante" : "Tentar de novo"}
+                      </Text>
                     )}
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -468,7 +499,9 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
                       if (!canDiscard) {
                         Alert.alert(
                           "Descartar indisponível",
-                          "Para entregas, só é possível descartar itens com erro."
+                          isCamposPendentesOutbox(action)
+                            ? "Este item precisa do comprovante. Complete os dados da baixa em vez de descartar."
+                            : "Para entregas, só é possível descartar itens com erro."
                         );
                         return;
                       }
@@ -484,6 +517,36 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
           </>
         ) : null}
       </ScrollView>
+      <FormEntregaConcluida
+        visible={formAction?.kind === "entregue"}
+        idSaida={formAction?.idSaidas?.[0] ?? 0}
+        extraIdSaidas={(formAction?.idSaidas || []).slice(1)}
+        codigo={formAction?.codigo}
+        requiredFields={formAction?.requiredCampos || []}
+        outboxActionId={formAction?.kind === "entregue" ? formAction.actionId : undefined}
+        initialPhotos={(formAction?.photos || []).map((p) => p.localUri).filter(Boolean)}
+        initialEntregue={formAction?.entregueBody}
+        onClose={() => setFormAction(null)}
+        onSuccess={async () => {
+          setFormAction(null);
+          await load();
+        }}
+      />
+      <FormAusenteModal
+        visible={formAction?.kind === "ausente"}
+        idSaidas={formAction?.idSaidas || []}
+        codigo={formAction?.codigo}
+        requiredFields={formAction?.requiredCampos || []}
+        outboxActionId={formAction?.kind === "ausente" ? formAction.actionId : undefined}
+        initialPhotos={(formAction?.photos || []).map((p) => p.localUri).filter(Boolean)}
+        initialMotivoId={formAction?.motivoId}
+        initialObservacao={formAction?.observacao}
+        onClose={() => setFormAction(null)}
+        onSuccess={async () => {
+          setFormAction(null);
+          await load();
+        }}
+      />
     </View>
   );
 }

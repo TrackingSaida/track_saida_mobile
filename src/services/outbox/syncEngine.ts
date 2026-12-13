@@ -20,6 +20,7 @@ import {
 } from "./outboxStorage";
 import {
   createPhotoId,
+  isCamposPendentesOutbox,
   isColetaOutboxKind,
   isColetaVolumeOutboxKind,
   type OutboxDeliveryAction,
@@ -43,6 +44,12 @@ import {
   reconcileActiveRouteState,
 } from "../../features/entregas/utils/routeReconcile";
 import { applyRouteSyncFromResponse } from "../../features/entregas/utils/routeActiveSync";
+import {
+  CAMPOS_OBRIGATORIOS_FILA_MSG,
+  extractCamposFaltantes,
+  isCamposObrigatoriosFaltando,
+  unionCamposObrigatorios,
+} from "../../features/entregas/utils/camposObrigatoriosUtils";
 import {
   SKIPPED_MAX_FOTOS_KEY,
   uploadAusentePhotosForDeliveryIds,
@@ -968,6 +975,9 @@ async function drainPendingOutboxOnce(): Promise<void> {
   const queue = orderOutboxQueue(
     allActions.filter((a) => {
       if (a.state !== "pending") return false;
+      if ((a.kind === "entregue" || a.kind === "ausente") && a.camposPendentes) {
+        return false;
+      }
       if (a.kind === "coleta_finalizar" && a.baseId != null) {
         const volumeBloqueia = allActions.some(
           (v) =>
@@ -1027,26 +1037,39 @@ async function drainPendingOutboxOnce(): Promise<void> {
         /ainda não sincronizados|ainda não chegaram ao servidor/i.test(msg);
       // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
       const latest = (await loadActionSnapshot(action.actionId)) ?? action;
-      const permanent = isPermanentSyncError(e);
-      const attempts = finalizarAguardandoVolume
-        ? latest.attempts
-        : permanent
-          ? MAX_ATTEMPTS
-          : latest.attempts + 1;
+      const camposFaltando = isCamposObrigatoriosFaltando(e) || isCamposObrigatoriosFaltando(msg);
+      const permanent = isPermanentSyncError(e) && !camposFaltando;
+      const attempts =
+        finalizarAguardandoVolume || camposFaltando
+          ? latest.attempts
+          : permanent
+            ? MAX_ATTEMPTS
+            : latest.attempts + 1;
       const failed: OutboxDeliveryAction = {
         ...latest,
         attempts,
         state:
-          finalizarAguardandoVolume
+          finalizarAguardandoVolume || camposFaltando
             ? "pending"
             : attempts >= MAX_ATTEMPTS || permanent
               ? "failed"
               : "pending",
-        // Adiamento não é falha — não polui Fila/banner com lastError de espera.
-        lastError: finalizarAguardandoVolume ? latest.lastError ?? null : msg,
+        camposPendentes: camposFaltando ? true : latest.camposPendentes,
+        requiredCampos: camposFaltando
+          ? unionCamposObrigatorios(
+              latest.requiredCampos,
+              extractCamposFaltantes(e)
+            )
+          : latest.requiredCampos,
+        // Adiamento / falta de comprovante não é falha descartável.
+        lastError: finalizarAguardandoVolume
+          ? latest.lastError
+          : camposFaltando
+            ? CAMPOS_OBRIGATORIOS_FILA_MSG
+            : msg,
       };
       await persistAction(failed);
-      if (!finalizarAguardandoVolume) {
+      if (!finalizarAguardandoVolume && !camposFaltando) {
         useOutboxStore.getState().setLastSyncError(msg);
       }
       auditSync(
@@ -1336,6 +1359,11 @@ export async function discardOutboxAction(actionId: string): Promise<void> {
   if (action.state !== "pending" && action.state !== "failed") {
     return;
   }
+  if (isCamposPendentesOutbox(action)) {
+    throw new Error(
+      "Este item precisa do comprovante. Complete os dados obrigatórios da baixa em vez de descartar."
+    );
+  }
   if (!isColetaOutboxKind(action.kind) && action.state !== "failed") {
     throw new Error(
       "Para entregas, só é possível descartar itens com erro. Aguarde a sincronização ou toque em Tentar de novo."
@@ -1356,7 +1384,9 @@ export async function discardOutboxAction(actionId: string): Promise<void> {
 /** Descarta todos os failed do banner, sem reenviar. */
 export async function discardAllFailedOutboxActions(): Promise<void> {
   const manifest = await loadManifest();
-  const failed = manifest.actions.filter((a) => a.state === "failed");
+  const failed = manifest.actions.filter(
+    (a) => a.state === "failed" && !isCamposPendentesOutbox(a)
+  );
   for (const action of failed) {
     await rollbackLocalStateOnDiscard(action);
     await discardFailedActionLocally(action);

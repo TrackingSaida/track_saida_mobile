@@ -30,7 +30,14 @@ function snapshotPath(motoboyId: number, subBase: string, data: string): string 
 
 export function cargoSignature(pending: EntregaListItem[]): string {
   const ids = pending.map((d) => d.id_saida).join(",");
-  return `${pending.length}:${ids}`;
+  const campos = pending
+    .map((d) => {
+      const e = (d.campos_obrigatorios_entregue || []).join(".");
+      const a = (d.campos_obrigatorios_ausente || []).join(".");
+      return `${d.id_saida}:${e}/${a}`;
+    })
+    .join("|");
+  return `${pending.length}:${ids}:${campos}`;
 }
 
 async function ensureCargoDir(): Promise<void> {
