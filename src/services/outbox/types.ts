@@ -62,6 +62,12 @@ export type OutboxDeliveryAction = {
   baseColetada?: string;
   photos: OutboxPhotoEntry[];
   fotoObrigatoria: boolean;
+  /** Código do pedido para título na fila. */
+  codigo?: string;
+  /** Campos exigidos na baixa (quando conhecidos no enqueue). */
+  requiredCampos?: string[];
+  /** Offline sem comprovante: não envia API até completar no form da fila. */
+  camposPendentes?: boolean;
   /** PRD-020 coleta offline */
   baseId?: number;
   baseNome?: string;
@@ -107,6 +113,13 @@ export function isColetaOutboxKind(kind: OutboxActionKind): boolean {
     kind === "coleta_quantidades" ||
     kind === "coleta_finalizar"
   );
+}
+
+export function isCamposPendentesOutbox(action: {
+  kind: OutboxActionKind;
+  camposPendentes?: boolean;
+}): boolean {
+  return Boolean(action.camposPendentes) && (action.kind === "entregue" || action.kind === "ausente");
 }
 
 /** Ações que registram volume antes do finalizar. */

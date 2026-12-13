@@ -18,7 +18,10 @@ import { useThemeColors } from "../../../theme/colors";
 import { getEntrega, type EntregueBody } from "../api";
 import type { MarcacaoEntregaResponse } from "../types";
 import { formatCPF, formatRG, unmaskCPF, unmaskRG } from "../utils/formatDocument";
-import { enqueueEntregueCompletion } from "../../../services/outbox/deliveryOutboxService";
+import {
+  enqueueEntregueCompletion,
+  completeOutboxCamposPendentes,
+} from "../../../services/outbox/deliveryOutboxService";
 import {
   createClientActionId,
   trackTelemetry,
@@ -38,7 +41,14 @@ import {
 import {
   canConfirmWithPhotos,
 } from "../utils/photoValidationUtils";
-import { unionCamposObrigatorios } from "../utils/camposObrigatoriosUtils";
+import {
+  CAMPOS_REGRAS_CARREGAR_MSG,
+  missingCamposEntregue,
+  resolveCamposLoadState,
+  shouldWaitForCamposRules,
+  unionCamposObrigatorios,
+} from "../utils/camposObrigatoriosUtils";
+import { getNetworkState } from "../../../services/outbox/networkStatus";
 import { useAuthStore } from "../../../store/authStore";
 import { effectiveFotoComprovanteObrigatoria } from "../../../utils/role";
 
@@ -85,6 +95,10 @@ export interface FormEntregaConcluidaProps {
   /** IDs adicionais no lote (rota) — fotos propagadas a todos. */
   extraIdSaidas?: number[];
   onSuccess: (result?: { marcacao?: MarcacaoEntregaResponse; queued?: boolean }) => void | Promise<void>;
+  /** Reenvio a partir da fila: atualiza a ação existente em vez de criar outra. */
+  outboxActionId?: string;
+  initialPhotos?: string[];
+  initialEntregue?: EntregueBody;
 }
 
 export default function FormEntregaConcluida({
@@ -99,6 +113,9 @@ export default function FormEntregaConcluida({
   onClose,
   onSuccess,
   extraIdSaidas = [],
+  outboxActionId,
+  initialPhotos = [],
+  initialEntregue,
 }: FormEntregaConcluidaProps) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -223,6 +240,7 @@ export default function FormEntregaConcluida({
     () => unionCamposObrigatorios(requiredFields)
   );
   const [requiredFieldsReady, setRequiredFieldsReady] = useState(false);
+  const [requiredFieldsLoadFailed, setRequiredFieldsLoadFailed] = useState(false);
 
   const uploadTargets = useMemo(() => {
     const ids = [idSaida, ...(extraIdSaidas || [])].filter((id) => id > 0);
@@ -234,16 +252,24 @@ export default function FormEntregaConcluida({
   useEffect(() => {
     if (!visible) {
       setRequiredFieldsReady(false);
+      setRequiredFieldsLoadFailed(false);
       return;
     }
     const fromProp = unionCamposObrigatorios(requiredFields);
     setResolvedRequiredFields(fromProp);
-    // Nunca bloquear o Confirmar aguardando rede: lista vazia = sem regra.
-    // Enrichment da API roda em background e só amplia regras se vier algo.
-    setRequiredFieldsReady(true);
+    setRequiredFieldsLoadFailed(false);
     let cancelled = false;
     void (async () => {
-      if (uploadTargets.length === 0) return;
+      const net = await getNetworkState();
+      const wait = shouldWaitForCamposRules({
+        knownFromProp: fromProp,
+        online: net.online,
+      });
+      if (!wait) setRequiredFieldsReady(true);
+      if (uploadTargets.length === 0) {
+        setRequiredFieldsReady(true);
+        return;
+      }
       const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
         Promise.race([
           p,
@@ -255,11 +281,20 @@ export default function FormEntregaConcluida({
         )
       );
       if (cancelled) return;
+      const fetchFailed = fetched.some((d) => d == null);
       const fromApi = unionCamposObrigatorios(
         ...fetched.map((d) => d?.campos_obrigatorios_entregue)
       );
-      if (fromApi.length === 0) return;
-      setResolvedRequiredFields(unionCamposObrigatorios(fromProp, fromApi));
+      const load = resolveCamposLoadState({
+        knownFromProp: fromProp,
+        fromApi,
+        online: net.online,
+        fetchFailed,
+      });
+      setResolvedRequiredFields(load.fields);
+      setRequiredFieldsLoadFailed(load.loadFailed);
+      setRequiredFieldsReady(load.ready);
+      if (load.loadFailed) setError(CAMPOS_REGRAS_CARREGAR_MSG);
     })();
     return () => {
       cancelled = true;
@@ -347,6 +382,20 @@ export default function FormEntregaConcluida({
     loadedIdSaidaRef.current = null;
     let cancelled = false;
     void (async () => {
+      if (outboxActionId) {
+        const seedPhotos = (initialPhotos || []).slice(0, MAX_PHOTOS);
+        setPhotos(seedPhotos.map((uri) => ({ uri })));
+        setTipoRecebedor(initialEntregue?.tipo_recebedor || "Comprador");
+        setNomeRecebedor(
+          initialEntregue?.nome_recebedor || destinatarioPreenchido?.trim() || ""
+        );
+        setTipoDocumento(initialEntregue?.tipo_documento === "CPF" ? "CPF" : "RG");
+        setNumeroDocumento(initialEntregue?.numero_documento || "");
+        setObservacao(initialEntregue?.observacao_entrega || "");
+        loadedIdSaidaRef.current = idSaida;
+        setDraftReady(true);
+        return;
+      }
       const draft = await loadDeliveryPhotoDraftRecord("entregue", idSaida);
       if (cancelled) return;
       setPhotos((draft?.photoUris || []).slice(0, MAX_PHOTOS).map((uri) => ({ uri })));
@@ -364,7 +413,7 @@ export default function FormEntregaConcluida({
       loadedIdSaidaRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset só quando abre (visible) ou troca o pedido (idSaida)
-  }, [visible, idSaida]);
+  }, [visible, idSaida, outboxActionId]);
 
   useEffect(() => {
     if (!visible || !draftReady) return;
@@ -534,24 +583,33 @@ export default function FormEntregaConcluida({
   const handleConfirmar = async () => {
     setError(null);
     if (!requiredFieldsReady) {
-      setError("Carregando regras do pedido. Aguarde um instante.");
+      setError(
+        requiredFieldsLoadFailed
+          ? CAMPOS_REGRAS_CARREGAR_MSG
+          : "Carregando regras do pedido. Aguarde um instante."
+      );
       return;
     }
-    const missingSet = new Set<CampoKey>();
-    if (required.has("recebedor") && !nomeRecebedor.trim()) missingSet.add("recebedor");
-    if (required.has("tipo_recebedor") && !tipoRecebedor.trim()) missingSet.add("tipo_recebedor");
-    if (required.has("documento") && !numeroDocumento.trim()) missingSet.add("documento");
-    if (required.has("observacao") && !observacao.trim()) missingSet.add("observacao");
+    const missingList = missingCamposEntregue(required, {
+      photosCount: photos.length,
+      nomeRecebedor,
+      tipoRecebedor,
+      numeroDocumento,
+      observacao,
+    });
+    const missingSet = new Set(missingList as CampoKey[]);
     const photoCheck = canConfirmWithPhotos(photos, fotoObrigatoria);
-    if (!photoCheck.ok) {
-      missingSet.add("foto");
+    if (!photoCheck.ok) missingSet.add("foto");
+    const net = await getNetworkState();
+    const mustFillNow =
+      Boolean(outboxActionId) || (net.online && !requiredFieldsLoadFailed);
+    if (mustFillNow && missingSet.size) {
       setMissingKeys(missingSet);
-      setError(photoCheck.reason || "Adicione pelo menos uma foto de comprovante.");
-      return;
-    }
-    if (missingSet.size) {
-      setMissingKeys(missingSet);
-      setError("Preencha os campos obrigatórios destacados abaixo.");
+      setError(
+        missingSet.has("foto")
+          ? photoCheck.reason || "Adicione pelo menos uma foto de comprovante."
+          : "Preencha os campos obrigatórios destacados abaixo."
+      );
       return;
     }
     setMissingKeys(new Set());
@@ -577,12 +635,34 @@ export default function FormEntregaConcluida({
         observacao_entrega: observacao.trim() || undefined,
       };
       const photoUris = photos.map((p) => p.uri);
+      const requiredCampos = [...required];
+      const camposPendentes = missingSet.size > 0;
+      if (outboxActionId) {
+        await completeOutboxCamposPendentes({
+          actionId: outboxActionId,
+          kind: "entregue",
+          body,
+          photoUris,
+          requiredCampos,
+        });
+        await clearDeliveryPhotoDraft("entregue", idSaida);
+        onClose();
+        try {
+          await onSuccess({ queued: true });
+        } catch (uiErr) {
+          console.warn("[FormEntregaConcluida] pós-sucesso falhou após marcar local", uiErr);
+        }
+        return;
+      }
       const result = await enqueueEntregueCompletion({
         idSaidas: uploadTargets,
         body,
         photoUris,
         fotoObrigatoria,
         clientActionId,
+        codigo,
+        requiredCampos,
+        camposPendentes,
       });
       let marcacao = result.marcacao;
       if (!marcacao && onConfirm && !result.queued) {
@@ -829,7 +909,7 @@ export default function FormEntregaConcluida({
                 onPress={handleConfirmar}
                 disabled={saving || !requiredFieldsReady}
               >
-                {saving || !requiredFieldsReady ? (
+                {saving || (!requiredFieldsReady && !requiredFieldsLoadFailed) ? (
                   <ActivityIndicator color={colors.primaryContrast} size="small" />
                 ) : (
                   <Text style={styles.btnOkText}>Confirmar</Text>

@@ -18,7 +18,10 @@ import { useThemeColors } from "../../../theme/colors";
 import { getEntrega } from "../api";
 import type { MarcacaoEntregaResponse, MotivoAusencia } from "../types";
 import { getMotivosAusenciaCached } from "../utils/motivosAusenciaCache";
-import { enqueueAusenteCompletion } from "../../../services/outbox/deliveryOutboxService";
+import {
+  enqueueAusenteCompletion,
+  completeOutboxCamposPendentes,
+} from "../../../services/outbox/deliveryOutboxService";
 import {
   createClientActionId,
   trackTelemetry,
@@ -36,7 +39,14 @@ import {
   saveDeliveryPhotoDraft,
 } from "../../../services/deliveryPhotoDraft";
 import { canConfirmWithPhotos } from "../utils/photoValidationUtils";
-import { unionCamposObrigatorios } from "../utils/camposObrigatoriosUtils";
+import {
+  CAMPOS_REGRAS_CARREGAR_MSG,
+  missingCamposAusente,
+  resolveCamposLoadState,
+  shouldWaitForCamposRules,
+  unionCamposObrigatorios,
+} from "../utils/camposObrigatoriosUtils";
+import { getNetworkState } from "../../../services/outbox/networkStatus";
 import { useAuthStore } from "../../../store/authStore";
 import { effectiveFotoComprovanteObrigatoria } from "../../../utils/role";
 
@@ -67,6 +77,10 @@ export interface FormAusenteModalProps {
   /** Quando batchCount > 1, resolve ids finais antes do enqueue. */
   resolveBatchTargets?: () => Promise<number[]>;
   onClose: () => void;
+  outboxActionId?: string;
+  initialPhotos?: string[];
+  initialMotivoId?: number;
+  initialObservacao?: string;
 }
 
 export default function FormAusenteModal({
@@ -80,6 +94,10 @@ export default function FormAusenteModal({
   onSuccess,
   resolveBatchTargets,
   onClose,
+  outboxActionId,
+  initialPhotos = [],
+  initialMotivoId,
+  initialObservacao,
 }: FormAusenteModalProps) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -115,6 +133,7 @@ export default function FormAusenteModal({
     () => unionCamposObrigatorios(requiredFields)
   );
   const [requiredFieldsReady, setRequiredFieldsReady] = useState(false);
+  const [requiredFieldsLoadFailed, setRequiredFieldsLoadFailed] = useState(false);
 
   const uploadTargets = useMemo(() => {
     const ids = (idSaidas || []).filter((id) => id > 0);
@@ -126,15 +145,24 @@ export default function FormAusenteModal({
   useEffect(() => {
     if (!visible) {
       setRequiredFieldsReady(false);
+      setRequiredFieldsLoadFailed(false);
       return;
     }
     const fromProp = unionCamposObrigatorios(requiredFields);
     setResolvedRequiredFields(fromProp);
-    // Não bloquear confirmação aguardando getEntrega (sem regra = lista vazia válida).
-    setRequiredFieldsReady(true);
+    setRequiredFieldsLoadFailed(false);
     let cancelled = false;
     void (async () => {
-      if (uploadTargets.length === 0) return;
+      const net = await getNetworkState();
+      const wait = shouldWaitForCamposRules({
+        knownFromProp: fromProp,
+        online: net.online,
+      });
+      if (!wait) setRequiredFieldsReady(true);
+      if (uploadTargets.length === 0) {
+        setRequiredFieldsReady(true);
+        return;
+      }
       const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
         Promise.race([
           p,
@@ -146,11 +174,19 @@ export default function FormAusenteModal({
         )
       );
       if (cancelled) return;
+      const fetchFailed = fetched.some((d) => d == null);
       const fromApi = unionCamposObrigatorios(
         ...fetched.map((d) => d?.campos_obrigatorios_ausente)
       );
-      if (fromApi.length === 0) return;
-      setResolvedRequiredFields(unionCamposObrigatorios(fromProp, fromApi));
+      const load = resolveCamposLoadState({
+        knownFromProp: fromProp,
+        fromApi,
+        online: net.online,
+        fetchFailed,
+      });
+      setResolvedRequiredFields(load.fields);
+      setRequiredFieldsLoadFailed(load.loadFailed);
+      setRequiredFieldsReady(load.ready);
     })();
     return () => {
       cancelled = true;
@@ -191,6 +227,15 @@ export default function FormAusenteModal({
     draftMotivoRef.current = null;
     let cancelled = false;
     void (async () => {
+      if (outboxActionId) {
+        setPhotos((initialPhotos || []).slice(0, MAX_PHOTOS).map((uri) => ({ uri })));
+        setObservacao(initialObservacao || "");
+        draftMotivoRef.current = initialMotivoId ?? null;
+        if (initialMotivoId) setMotivoId(initialMotivoId);
+        loadedIdSaidaRef.current = primaryIdSaida;
+        setDraftReady(true);
+        return;
+      }
       const draft = await loadDeliveryPhotoDraftRecord("ausente", primaryIdSaida);
       if (cancelled) return;
       setPhotos((draft?.photoUris || []).slice(0, MAX_PHOTOS).map((uri) => ({ uri })));
@@ -222,7 +267,7 @@ export default function FormAusenteModal({
       cancelled = true;
       loadedIdSaidaRef.current = null;
     };
-  }, [visible, primaryIdSaida]);
+  }, [visible, primaryIdSaida, outboxActionId]);
 
   useEffect(() => {
     if (!visible || !draftReady || primaryIdSaida <= 0) return;
@@ -449,7 +494,12 @@ export default function FormAusenteModal({
 
   const handleConfirmar = useCallback(async () => {
     if (!requiredFieldsReady) {
-      Alert.alert("Atenção", "Carregando regras do pedido. Aguarde um instante.");
+      Alert.alert(
+        "Atenção",
+        requiredFieldsLoadFailed
+          ? CAMPOS_REGRAS_CARREGAR_MSG
+          : "Carregando regras do pedido. Aguarde um instante."
+      );
       return;
     }
     if (loadingMotivos) {
@@ -472,17 +522,23 @@ export default function FormAusenteModal({
       Alert.alert("Atenção", "Informe a observação quando o motivo for 'Outro'.");
       return;
     }
+    const missingKeys = missingCamposAusente(required, {
+      photosCount: photos.length,
+      observacao,
+    });
     const photoCheck = canConfirmWithPhotos(photos, fotoObrigatoria);
-    if (!photoCheck.ok) {
-      Alert.alert("Atenção", photoCheck.reason || "Adicione pelo menos uma foto.");
-      return;
-    }
-    const missing: string[] = [];
-    if (required.has("observacao") && !observacao.trim()) missing.push(CAMPO_LABEL.observacao);
-    if (missing.length) {
+    if (!photoCheck.ok && !missingKeys.includes("foto")) missingKeys.push("foto");
+    const net = await getNetworkState();
+    const mustFillNow =
+      Boolean(outboxActionId) || (net.online && !requiredFieldsLoadFailed);
+    if (mustFillNow && missingKeys.length) {
       Alert.alert(
         "Atenção",
-        `Preencha os campos obrigatórios para concluir este pedido: ${missing.join(", ")}.`
+        missingKeys.includes("foto")
+          ? photoCheck.reason || "Adicione pelo menos uma foto."
+          : `Preencha os campos obrigatórios para concluir este pedido: ${missingKeys
+              .map((k) => CAMPO_LABEL[k] || k)
+              .join(", ")}.`
       );
       return;
     }
@@ -506,6 +562,25 @@ export default function FormAusenteModal({
         targets = await resolveBatchTargets();
       }
       const photoUris = photos.map((p) => p.uri);
+      const requiredCampos = [...required];
+      const camposPendentes = missingKeys.length > 0;
+      if (outboxActionId) {
+        await completeOutboxCamposPendentes({
+          actionId: outboxActionId,
+          kind: "ausente",
+          motivoId,
+          observacao: observacao.trim() || undefined,
+          photoUris,
+          requiredCampos,
+        });
+        await clearDeliveryPhotoDraft("ausente", primaryIdSaida);
+        if (onSuccess) {
+          await onSuccess({ queued: true });
+        } else {
+          onClose();
+        }
+        return;
+      }
       const result = await enqueueAusenteCompletion({
         idSaidas: targets,
         motivoId,
@@ -513,6 +588,9 @@ export default function FormAusenteModal({
         photoUris,
         fotoObrigatoria,
         clientActionId,
+        codigo,
+        requiredCampos,
+        camposPendentes,
       });
       await clearDeliveryPhotoDraft("ausente", primaryIdSaida);
       try {
@@ -536,6 +614,7 @@ export default function FormAusenteModal({
     }
   }, [
     requiredFieldsReady,
+    requiredFieldsLoadFailed,
     loadingMotivos,
     motivoId,
     motivos,
@@ -550,6 +629,8 @@ export default function FormAusenteModal({
     onClose,
     primaryIdSaida,
     required,
+    outboxActionId,
+    codigo,
   ]);
 
   const motivoOutro =
@@ -583,6 +664,9 @@ export default function FormAusenteModal({
                 </Text>
               </View>
             )}
+            {requiredFieldsLoadFailed ? (
+              <Text style={styles.emptyMotivos}>{CAMPOS_REGRAS_CARREGAR_MSG}</Text>
+            ) : null}
             {loadingMotivos ? (
               <ActivityIndicator color={colors.primary} style={{ marginVertical: 16 }} />
             ) : motivos.length === 0 ? (
@@ -684,7 +768,9 @@ export default function FormAusenteModal({
                   motivos.length === 0
                 }
               >
-                {saving || !requiredFieldsReady || loadingMotivos ? (
+                {saving ||
+                loadingMotivos ||
+                (!requiredFieldsReady && !requiredFieldsLoadFailed) ? (
                   <ActivityIndicator size="small" color={colors.primaryContrast} />
                 ) : (
                   <Text style={styles.btnOkText}>Confirmar</Text>

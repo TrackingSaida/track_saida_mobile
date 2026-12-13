@@ -4,6 +4,7 @@ import { useDeliveryStore } from "../../store/deliveryStore";
 import { useOutboxStore, findPendingOutboxActionForSaidas } from "../../store/outboxStore";
 import {
   copyPhotosForAction,
+  loadManifest,
   persistAction,
 } from "./outboxStorage";
 import {
@@ -15,6 +16,7 @@ import {
 } from "./types";
 import { processOutboxQueue } from "./syncEngine";
 import { routeHasPendingDeliveries } from "../../features/entregas/utils/routeUtils";
+import { CAMPOS_OBRIGATORIOS_FILA_MSG } from "../../features/entregas/utils/camposObrigatoriosUtils";
 
 export class OutboxKindConflictError extends Error {
   constructor(message: string) {
@@ -42,6 +44,60 @@ function applyLocalAusente(idSaidas: number[]): void {
 function applyLocalDevolucao(idSaidas: number[]): void {
   useDeliveryStore.getState().applyLocalMarkReturned(idSaidas);
   useDeliveryStore.getState().syncActiveStopIndex();
+}
+
+function codigoForSaidas(idSaidas: number[], fallback?: string): string | undefined {
+  const fromParam = String(fallback || "").trim();
+  if (fromParam) return fromParam;
+  const { pendingDeliveries, routeDeliveries } = useDeliveryStore.getState();
+  const hit = [...routeDeliveries, ...pendingDeliveries].find((d) =>
+    idSaidas.includes(d.id_saida)
+  );
+  const codigo = String(hit?.codigo || "").trim();
+  return codigo || undefined;
+}
+
+async function patchExistingDeliveryAction(
+  existing: OutboxDeliveryAction,
+  patch: {
+    entregueBody?: EntregueBody;
+    motivoId?: number;
+    observacao?: string;
+    photoUris: string[];
+    fotoObrigatoria: boolean;
+    codigo?: string;
+    requiredCampos?: string[];
+    camposPendentes?: boolean;
+  }
+): Promise<OutboxDeliveryAction> {
+  const photoUris = (patch.photoUris || []).slice(0, 3);
+  let photos = existing.photos;
+  if (photoUris.length > 0) {
+    const photoIds = photoUris.map(() => createPhotoId());
+    const photoEntries = await copyPhotosForAction(existing.actionId, photoUris);
+    photos = photoEntries.map((p, index) => ({
+      localUri: p.localUri,
+      photoId: photoIds[index],
+      status: "pending" as const,
+    }));
+  }
+  const camposPendentes = Boolean(patch.camposPendentes);
+  const next: OutboxDeliveryAction = {
+    ...existing,
+    entregueBody: patch.entregueBody ?? existing.entregueBody,
+    motivoId: patch.motivoId ?? existing.motivoId,
+    observacao: patch.observacao ?? existing.observacao,
+    photos,
+    fotoObrigatoria: patch.fotoObrigatoria,
+    codigo: patch.codigo ?? existing.codigo,
+    requiredCampos: patch.requiredCampos ?? existing.requiredCampos,
+    camposPendentes,
+    lastError: camposPendentes ? CAMPOS_OBRIGATORIOS_FILA_MSG : undefined,
+    state: "pending",
+    attempts: 0,
+  };
+  await persistAction(next);
+  return next;
 }
 
 function allLocallyEntregue(idSaidas: number[]): boolean {
@@ -89,6 +145,9 @@ export async function enqueueEntregueCompletion(params: {
   photoUris: string[];
   fotoObrigatoria: boolean;
   clientActionId?: string;
+  codigo?: string;
+  requiredCampos?: string[];
+  camposPendentes?: boolean;
 }): Promise<EnqueueCompletionResult> {
   const clientActionId = params.clientActionId || createClientActionId();
   const idSaidas = [...new Set(params.idSaidas.filter((id) => id > 0))];
@@ -104,12 +163,23 @@ export async function enqueueEntregueCompletion(params: {
         "Há um envio pendente com status diferente para este pedido. Aguarde a sincronização e use Nova tentativa se necessário."
       );
     }
+    const patched = await patchExistingDeliveryAction(existing, {
+      entregueBody: params.body,
+      photoUris,
+      fotoObrigatoria: params.fotoObrigatoria,
+      codigo: codigoForSaidas(idSaidas, params.codigo),
+      requiredCampos: params.requiredCampos,
+      camposPendentes: Boolean(params.camposPendentes),
+    });
     applyLocalEntregue(idSaidas);
+    await useOutboxStore.getState().refresh();
     console.info(
-      `[audit_entrega] outbox_reuse kind=entregue actionId=${existing.actionId} clientActionId=${existing.clientActionId} ids=${idSaidas.join(",")}`
+      `[audit_entrega] outbox_reuse kind=entregue actionId=${patched.actionId} clientActionId=${existing.clientActionId} ids=${idSaidas.join(",")}`
     );
-    void processOutboxQueue();
-    return { queued: true, actionId: existing.actionId, marcacao: buildLocalRouteMarcacao() };
+    if (!patched.camposPendentes) {
+      void processOutboxQueue();
+    }
+    return { queued: true, actionId: patched.actionId, marcacao: buildLocalRouteMarcacao() };
   }
 
   // Se já está "entregue" local mas SEM outbox, recria a fila (evita sucesso fantasma).
@@ -137,6 +207,10 @@ export async function enqueueEntregueCompletion(params: {
       status: "pending" as const,
     })),
     fotoObrigatoria: params.fotoObrigatoria,
+    codigo: codigoForSaidas(idSaidas, params.codigo),
+    requiredCampos: params.requiredCampos,
+    camposPendentes: Boolean(params.camposPendentes),
+    lastError: params.camposPendentes ? CAMPOS_OBRIGATORIOS_FILA_MSG : undefined,
   };
   await persistAction(action);
   applyLocalEntregue(idSaidas);
@@ -152,7 +226,9 @@ export async function enqueueEntregueCompletion(params: {
       props: { kind: "entregue", photo_count: photoEntries.length },
     })
   );
-  void processOutboxQueue();
+  if (!action.camposPendentes) {
+    void processOutboxQueue();
+  }
   return { queued: true, actionId, marcacao: buildLocalRouteMarcacao() };
 }
 
@@ -163,6 +239,9 @@ export async function enqueueAusenteCompletion(params: {
   photoUris: string[];
   fotoObrigatoria: boolean;
   clientActionId?: string;
+  codigo?: string;
+  requiredCampos?: string[];
+  camposPendentes?: boolean;
 }): Promise<EnqueueCompletionResult> {
   const clientActionId = params.clientActionId || createClientActionId();
   const idSaidas = [...new Set(params.idSaidas.filter((id) => id > 0))];
@@ -178,12 +257,24 @@ export async function enqueueAusenteCompletion(params: {
         "Há um envio pendente com status diferente para este pedido. Aguarde a sincronização e use Nova tentativa se necessário."
       );
     }
+    const patched = await patchExistingDeliveryAction(existing, {
+      motivoId: params.motivoId,
+      observacao: params.observacao,
+      photoUris,
+      fotoObrigatoria: params.fotoObrigatoria,
+      codigo: codigoForSaidas(idSaidas, params.codigo),
+      requiredCampos: params.requiredCampos,
+      camposPendentes: Boolean(params.camposPendentes),
+    });
     applyLocalAusente(idSaidas);
+    await useOutboxStore.getState().refresh();
     console.info(
-      `[audit_entrega] outbox_reuse kind=ausente actionId=${existing.actionId} clientActionId=${existing.clientActionId} ids=${idSaidas.join(",")}`
+      `[audit_entrega] outbox_reuse kind=ausente actionId=${patched.actionId} clientActionId=${existing.clientActionId} ids=${idSaidas.join(",")}`
     );
-    void processOutboxQueue();
-    return { queued: true, actionId: existing.actionId, marcacao: buildLocalRouteMarcacao() };
+    if (!patched.camposPendentes) {
+      void processOutboxQueue();
+    }
+    return { queued: true, actionId: patched.actionId, marcacao: buildLocalRouteMarcacao() };
   }
 
   const actionId = createActionId();
@@ -204,6 +295,10 @@ export async function enqueueAusenteCompletion(params: {
       status: "pending" as const,
     })),
     fotoObrigatoria: params.fotoObrigatoria,
+    codigo: codigoForSaidas(idSaidas, params.codigo),
+    requiredCampos: params.requiredCampos,
+    camposPendentes: Boolean(params.camposPendentes),
+    lastError: params.camposPendentes ? CAMPOS_OBRIGATORIOS_FILA_MSG : undefined,
   };
   await persistAction(action);
   applyLocalAusente(idSaidas);
@@ -219,8 +314,49 @@ export async function enqueueAusenteCompletion(params: {
       props: { kind: "ausente", photo_count: photoEntries.length },
     })
   );
-  void processOutboxQueue();
+  if (!action.camposPendentes) {
+    void processOutboxQueue();
+  }
   return { queued: true, actionId, marcacao: buildLocalRouteMarcacao() };
+}
+
+export async function completeOutboxCamposPendentes(params: {
+  actionId: string;
+  kind: "entregue" | "ausente";
+  body?: EntregueBody;
+  motivoId?: number;
+  observacao?: string;
+  photoUris: string[];
+  requiredCampos?: string[];
+}): Promise<void> {
+  const manifest = await loadManifest();
+  const action = manifest.actions.find((a) => a.actionId === params.actionId);
+  if (!action) {
+    throw new Error("Item da fila não encontrado. Atualize a tela e tente de novo.");
+  }
+  const photoUris = (params.photoUris || []).slice(0, 3);
+  const photoIds = photoUris.map(() => createPhotoId());
+  const photoEntries = await copyPhotosForAction(action.actionId, photoUris);
+  const next: OutboxDeliveryAction = {
+    ...action,
+    kind: params.kind,
+    entregueBody: params.kind === "entregue" ? params.body : action.entregueBody,
+    motivoId: params.kind === "ausente" ? params.motivoId : action.motivoId,
+    observacao: params.kind === "ausente" ? params.observacao : action.observacao,
+    photos: photoEntries.map((p, index) => ({
+      localUri: p.localUri,
+      photoId: photoIds[index],
+      status: "pending" as const,
+    })),
+    requiredCampos: params.requiredCampos ?? action.requiredCampos,
+    camposPendentes: false,
+    lastError: undefined,
+    state: "pending",
+    attempts: 0,
+  };
+  await persistAction(next);
+  await useOutboxStore.getState().refresh();
+  await processOutboxQueue();
 }
 
 export async function enqueueDevolucaoCompletion(params: {
