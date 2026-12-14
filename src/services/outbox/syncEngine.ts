@@ -214,6 +214,53 @@ function isColetaFinalizarIdempotentError(e: unknown): boolean {
   return /já (foi )?finaliz|já coletad|já.*sem volume|marcada como sem volume|participação.*finaliz/i.test(text);
 }
 
+/** 422 do finalizar: participante sem quantidade no servidor. */
+function isFinalizarSemVolumeHttpError(e: unknown): boolean {
+  const msg = errorMessage(e);
+  if (!/ao menos um pacote|informe coleta sem volume/i.test(msg)) return false;
+  if (axios.isAxiosError(e) && e.response?.status === 422) return true;
+  // Mensagem já remapeada / texto puro do detail.
+  return true;
+}
+
+async function baseHasOpenColetaVolume(baseId: number, exceptActionId?: string): Promise<boolean> {
+  if (!baseId) return false;
+  const manifest = await loadManifest();
+  return manifest.actions.some(
+    (a) =>
+      a.actionId !== exceptActionId &&
+      a.baseId === baseId &&
+      isColetaVolumeOutboxKind(a.kind) &&
+      a.state !== "done"
+  );
+}
+
+/**
+ * Leituras já saíram da outbox (ok / já coletado / só QR) e o finalizar 422 não é erro real:
+ * remove da fila em silêncio, sem banner nem Descartar.
+ */
+async function resolveColetaFinalizarNoopSemVolume(
+  action: OutboxDeliveryAction
+): Promise<void> {
+  const baseId = action.baseId ?? 0;
+  if (baseId > 0) {
+    await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+      finalizadaLocal: false,
+      modoFinalizar: undefined,
+    });
+    // Realinha badge/resumo sem mensagem de erro (Fila não deve alarmar).
+    useColetaTransferPendingStore.getState().notifyFinalizarRevertido(baseId);
+    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+  }
+  await removeAction(action.actionId);
+  auditSync("sync_finalizar_noop_sem_volume", action, "coleta_finalizar_422_sem_volume");
+  await useOutboxStore.getState().refresh();
+  const stillFailed = (await loadManifest()).actions.some((a) => a.state === "failed");
+  if (!stillFailed) {
+    useOutboxStore.getState().setLastSyncError(null);
+  }
+}
+
 function isColetaLoteEmAndamentoError(e: unknown): boolean {
   if (!axios.isAxiosError(e) || e.response?.status !== 409) return false;
   const detail = e.response?.data?.detail;
@@ -653,6 +700,17 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
       } catch (e) {
         if (isColetaFinalizarIdempotentError(e)) {
           auditSync("sync_mark_already_finalized", current, "coleta_finalizar_409");
+        } else if (isFinalizarSemVolumeHttpError(e)) {
+          const volumeAberto = await baseHasOpenColetaVolume(baseId, current.actionId);
+          if (volumeAberto) {
+            throw new Error(
+              "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo."
+            );
+          }
+          // Não é erro real: leituras já resolvidas (ok / já coletado / só QR).
+          await resolveColetaFinalizarNoopSemVolume(current);
+          trackSyncStage("api_ok", current, startedAt);
+          return;
         } else {
           throw e;
         }
@@ -668,6 +726,7 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
       pendentesLeitura: 0,
       modoFinalizar: current.finalizarModo || "coletado",
     });
+    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
   }
 
   await removeAction(action.actionId);
@@ -997,7 +1056,19 @@ async function drainPendingOutboxOnce(): Promise<void> {
     useOutboxStore.getState().setLastSyncError(null);
   }
 
-  const allActions = (await loadManifest()).actions;
+  let allActions = (await loadManifest()).actions;
+  // Failed legado (422 sem volume): limpa em silêncio se não há mais volume na outbox.
+  for (const a of allActions) {
+    if (a.kind !== "coleta_finalizar" || a.state !== "failed" || a.baseId == null) continue;
+    const err = String(a.lastError || "");
+    if (!/ao menos um pacote|informe coleta sem volume|não há volume desta coleta/i.test(err)) {
+      continue;
+    }
+    const volumeAberto = await baseHasOpenColetaVolume(a.baseId, a.actionId);
+    if (volumeAberto) continue;
+    await resolveColetaFinalizarNoopSemVolume(a);
+  }
+  allActions = (await loadManifest()).actions;
   const MSG_FINALIZAR_VOLUME_FAILED =
     "Há pacotes com erro de envio nesta base. Toque em Tentar de novo na Fila antes de finalizar.";
   // Finalizar pending bloqueado por volume failed: grava lastError (senão Fila fica muda).
@@ -1061,28 +1132,18 @@ async function drainPendingOutboxOnce(): Promise<void> {
       ]);
     } catch (e) {
       let msg = errorMessage(e);
-      let finalizarSemVolumeLocal = false;
-      if (
-        action.kind === "coleta_finalizar" &&
-        /ao menos um pacote|informe coleta sem volume/i.test(msg)
-      ) {
+      // Rede de segurança: 422 sem volume e outbox de volume vazia → noop (não failed).
+      if (action.kind === "coleta_finalizar" && isFinalizarSemVolumeHttpError(e)) {
         const baseId = action.baseId ?? 0;
-        const volumeIssue = (await loadManifest()).actions.some(
-          (a) =>
-            a.baseId === baseId &&
-            isColetaVolumeOutboxKind(a.kind) &&
-            a.state !== "done"
-        );
-        // Adiar só enquanto ainda há volume na outbox. localTotal > 0 sozinho
-        // deixava o finalizar em pending eterno sem lastError.
-        if (volumeIssue) {
-          msg =
-            "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
-        } else {
-          finalizarSemVolumeLocal = true;
-          msg =
-            "Não há volume desta coleta no servidor (pacote não entrou, já coletado ou só QR). Descarte na Fila ou bipe um pacote válido e finalize de novo.";
+        const volumeIssue = await baseHasOpenColetaVolume(baseId, action.actionId);
+        if (!volumeIssue) {
+          await resolveColetaFinalizarNoopSemVolume(
+            (await loadActionSnapshot(action.actionId)) ?? action
+          );
+          continue;
         }
+        msg =
+          "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
       }
       // Finalizar enfileirado cedo: volume ainda na fila — reagenda sem gastar attempt.
       const finalizarAguardandoVolume =
@@ -1091,8 +1152,7 @@ async function drainPendingOutboxOnce(): Promise<void> {
       // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
       const latest = (await loadActionSnapshot(action.actionId)) ?? action;
       const camposFaltando = isCamposObrigatoriosFaltando(e) || isCamposObrigatoriosFaltando(msg);
-      const permanent =
-        (isPermanentSyncError(e) || finalizarSemVolumeLocal) && !camposFaltando;
+      const permanent = isPermanentSyncError(e) && !camposFaltando;
       const attempts =
         finalizarAguardandoVolume || camposFaltando
           ? latest.attempts
@@ -1129,7 +1189,7 @@ async function drainPendingOutboxOnce(): Promise<void> {
         typeof failed.baseId === "number" &&
         failed.baseId > 0
       ) {
-        // Enqueue marca finalizadaLocal cedo; reverte para a UI não mentir.
+        // Outro erro permanente de finalizar: reverte otimismo local.
         await useColetaDaySnapshotStore.getState().patchEstadoBase(failed.baseId, {
           finalizadaLocal: false,
           modoFinalizar: undefined,
@@ -1382,6 +1442,7 @@ async function rollbackLocalStateOnDiscard(action: OutboxDeliveryAction): Promis
   }
 
   if (action.kind === "coleta_finalizar") {
+    // Só desfaz otimismo do finalizar. Nunca unbump de leituras / volume.
     await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
       finalizadaLocal: false,
       modoFinalizar: undefined,
