@@ -73,6 +73,7 @@ import {
   useColetaDaySnapshotStore,
   type ColetaDaySnapshot,
 } from "../../../store/coletaDaySnapshotStore";
+import { useOutboxStore } from "../../../store/outboxStore";
 import {
   useColetaTransferPendingStore,
   type ColetaTransferPending,
@@ -1032,7 +1033,15 @@ export default function LeituraColetasScreen() {
       (itens || []).forEach((item) => {
         const local = estadoPorBaseId?.[item.base_id];
         let merged = item;
-        if (local?.finalizadaLocal) {
+        // Só pinta Coletada por finalizadaLocal depois que o finalizar saiu da outbox
+        // (evita badge verde com item ainda pendente/failed na Fila).
+        const finalizarAberto = useOutboxStore.getState().actions.some(
+          (a) =>
+            a.kind === "coleta_finalizar" &&
+            a.baseId === item.base_id &&
+            a.state !== "done"
+        );
+        if (local?.finalizadaLocal && !finalizarAberto) {
           merged = {
             ...item,
             status: local.modoFinalizar === "sem_volume" ? "sem_volume" : "coletado",
@@ -1380,6 +1389,33 @@ export default function LeituraColetasScreen() {
         feedback.codigo
       );
     }
+    // Após sync OK do finalizar (saiu da outbox + finalizadaLocal), pinta Coletada.
+    const localSnap =
+      useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId];
+    const finalizarAberto = useOutboxStore.getState().actions.some(
+      (a) =>
+        a.kind === "coleta_finalizar" &&
+        a.baseId === baseId &&
+        a.state !== "done"
+    );
+    if (localSnap?.finalizadaLocal && !finalizarAberto) {
+      setSituacaoPorBaseId((prev) => {
+        const atual = prev[baseId];
+        if (!atual) return prev;
+        const nextStatus =
+          localSnap.modoFinalizar === "sem_volume" ? "sem_volume" : "coletado";
+        if (atual.status === nextStatus && !atual.participando) return prev;
+        return {
+          ...prev,
+          [baseId]: {
+            ...atual,
+            status: nextStatus,
+            participando: false,
+            id_execucao: localSnap.idExecucao ?? atual.id_execucao,
+          },
+        };
+      });
+    }
   }, [
     baseSelecionada?.id_base,
     maxTotaisColeta,
@@ -1420,10 +1456,18 @@ export default function LeituraColetasScreen() {
         },
       };
     });
+    // Realinha Resumo ao servidor/snapshot (sem total fantasma após noop/rollback).
+    void carregarResumoBase(baseId);
+    // Só alarma se veio mensagem de erro real (noop silencioso não passa mensagem).
     if (reverted.mensagem) {
       pushFeedback("erro", reverted.mensagem);
     }
-  }, [baseSelecionada?.id_base, finalizarRevertidoEpoch, pushFeedback]);
+  }, [
+    baseSelecionada?.id_base,
+    carregarResumoBase,
+    finalizarRevertidoEpoch,
+    pushFeedback,
+  ]);
 
   const resolverPendenciaTransferencia = useCallback(
     async (pendencia: ColetaTransferPending, decidir: "transferir" | "nao") => {
@@ -2477,19 +2521,7 @@ export default function LeituraColetasScreen() {
       } else {
         pushFeedback("sucesso", "Coleta finalizada. Será enviada ao sincronizar.");
       }
-      setSituacaoPorBaseId((prev) => {
-        const atual = prev[baseId];
-        if (!atual) return prev;
-        return {
-          ...prev,
-          [baseId]: {
-            ...atual,
-            status: "coletado",
-            participando: false,
-            id_execucao: idExecucao ?? atual.id_execucao,
-          },
-        };
-      });
+      // Não pinta "Coletada" no enqueue — badge só após sync OK (finalizar fora da outbox).
       // Mantém base + resumo; troca de base continua manual. Volume/finalizar seguem na outbox.
       fecharModosLeitura();
     } catch (error) {

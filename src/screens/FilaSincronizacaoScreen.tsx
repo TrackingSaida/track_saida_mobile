@@ -226,11 +226,14 @@ export default function FilaSincronizacaoScreen({ navigation }: Props) {
 
   const confirmDiscardAction = (action: OutboxDeliveryAction) => {
     const isColeta = isColetaOutboxKind(action.kind);
+    const isFinalizar = action.kind === "coleta_finalizar";
     Alert.alert(
       "Descartar item da fila?",
-      isColeta
-        ? "Remove este envio do aparelho. O servidor não é alterado. Se ainda não gravou, será preciso repetir a leitura."
-        : "Remove este envio do aparelho. O servidor não é alterado. Se a baixa ainda não gravou, será preciso baixar de novo.",
+      isFinalizar
+        ? "Remove só o finalizar deste aparelho. Leituras já enviadas ou na fila de pacotes não são apagadas. O servidor não é alterado."
+        : isColeta
+          ? "Remove este envio do aparelho. O servidor não é alterado. Se ainda não gravou, será preciso repetir a leitura."
+          : "Remove este envio do aparelho. O servidor não é alterado. Se a baixa ainda não gravou, será preciso baixar de novo.",
       [
         { text: "Cancelar", style: "cancel" },
         {
