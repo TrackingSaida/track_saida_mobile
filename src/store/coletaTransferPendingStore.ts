@@ -38,6 +38,9 @@ type State = {
   /** Código removido da outbox por descarte manual — limpa sessão de bip. */
   lastLeituraDescartada: { baseId: number; codigo: string } | null;
   leituraDescartadaEpoch: number;
+  /** Finalizar falhou no sync — UI desfaz status "coletado" otimista. */
+  lastFinalizarRevertido: { baseId: number; mensagem?: string } | null;
+  finalizarRevertidoEpoch: number;
   hydrate: () => Promise<void>;
   upsert: (item: ColetaTransferPending) => Promise<void>;
   remove: (actionId: string) => Promise<void>;
@@ -48,6 +51,8 @@ type State = {
   consumeFeedback: () => ColetaConflictFeedback | null;
   notifyLeituraDescartada: (baseId: number, codigo: string) => void;
   consumeLeituraDescartada: () => { baseId: number; codigo: string } | null;
+  notifyFinalizarRevertido: (baseId: number, mensagem?: string) => void;
+  consumeFinalizarRevertido: () => { baseId: number; mensagem?: string } | null;
 };
 
 function filePath(): string {
@@ -88,6 +93,8 @@ export const useColetaTransferPendingStore = create<State>((set, get) => ({
   lastFeedback: null,
   lastLeituraDescartada: null,
   leituraDescartadaEpoch: 0,
+  lastFinalizarRevertido: null,
+  finalizarRevertidoEpoch: 0,
 
   hydrate: async () => {
     if (get().hydrated) return;
@@ -155,6 +162,23 @@ export const useColetaTransferPendingStore = create<State>((set, get) => ({
   consumeLeituraDescartada: () => {
     const current = get().lastLeituraDescartada;
     if (current) set({ lastLeituraDescartada: null });
+    return current;
+  },
+
+  notifyFinalizarRevertido: (baseId, mensagem) => {
+    if (!baseId) return;
+    set((s) => ({
+      lastFinalizarRevertido: {
+        baseId,
+        ...(mensagem ? { mensagem } : {}),
+      },
+      finalizarRevertidoEpoch: s.finalizarRevertidoEpoch + 1,
+    }));
+  },
+
+  consumeFinalizarRevertido: () => {
+    const current = get().lastFinalizarRevertido;
+    if (current) set({ lastFinalizarRevertido: null });
     return current;
   },
 }));

@@ -998,6 +998,27 @@ async function drainPendingOutboxOnce(): Promise<void> {
   }
 
   const allActions = (await loadManifest()).actions;
+  const MSG_FINALIZAR_VOLUME_FAILED =
+    "Há pacotes com erro de envio nesta base. Toque em Tentar de novo na Fila antes de finalizar.";
+  // Finalizar pending bloqueado por volume failed: grava lastError (senão Fila fica muda).
+  let anotouFinalizarBloqueado = false;
+  for (const a of allActions) {
+    if (a.kind !== "coleta_finalizar" || a.state !== "pending" || a.baseId == null) continue;
+    const volumeFailed = allActions.some(
+      (v) =>
+        v.actionId !== a.actionId &&
+        v.baseId === a.baseId &&
+        isColetaVolumeOutboxKind(v.kind) &&
+        v.state === "failed"
+    );
+    if (!volumeFailed) continue;
+    if (a.lastError === MSG_FINALIZAR_VOLUME_FAILED) continue;
+    await persistAction({ ...a, lastError: MSG_FINALIZAR_VOLUME_FAILED });
+    anotouFinalizarBloqueado = true;
+  }
+  if (anotouFinalizarBloqueado) {
+    await useOutboxStore.getState().refresh();
+  }
   // Não processa finalizar enquanto houver volume da mesma base (pending/syncing/failed).
   // Evita loop a cada 30s com volume failed (só volta via Tentar de novo).
   const queue = orderOutboxQueue(
@@ -1043,26 +1064,24 @@ async function drainPendingOutboxOnce(): Promise<void> {
       let finalizarSemVolumeLocal = false;
       if (
         action.kind === "coleta_finalizar" &&
-        /registre|ao menos um pacote|sem pacote|participante/i.test(msg)
+        /ao menos um pacote|informe coleta sem volume/i.test(msg)
       ) {
         const baseId = action.baseId ?? 0;
-        const localTotal =
-          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
-            ?.totaisLocais?.total ?? 0;
         const volumeIssue = (await loadManifest()).actions.some(
           (a) =>
             a.baseId === baseId &&
             isColetaVolumeOutboxKind(a.kind) &&
             a.state !== "done"
         );
-        if (localTotal > 0 || volumeIssue) {
+        // Adiar só enquanto ainda há volume na outbox. localTotal > 0 sozinho
+        // deixava o finalizar em pending eterno sem lastError.
+        if (volumeIssue) {
           msg =
             "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
         } else {
-          // Sem fila de volume e snapshot zerado: leitura saiu sem agregar (já coletado / só QR).
           finalizarSemVolumeLocal = true;
           msg =
-            "O pacote bipado não entrou no servidor (já coletado ou só atualizou o QR). Descarte este finalizar ou bipe um pacote válido e finalize de novo.";
+            "Não há volume desta coleta no servidor (pacote não entrou, já coletado ou só QR). Descarte na Fila ou bipe um pacote válido e finalize de novo.";
         }
       }
       // Finalizar enfileirado cedo: volume ainda na fila — reagenda sem gastar attempt.
@@ -1096,14 +1115,27 @@ async function drainPendingOutboxOnce(): Promise<void> {
               extractCamposFaltantes(e)
             )
           : latest.requiredCampos,
-        // Adiamento / falta de comprovante não é falha descartável.
+        // Adiamento: grava mensagem de espera na Fila (não deixar lastError em branco).
         lastError: finalizarAguardandoVolume
-          ? latest.lastError
+          ? msg
           : camposFaltando
             ? CAMPOS_OBRIGATORIOS_FILA_MSG
             : msg,
       };
       await persistAction(failed);
+      if (
+        failed.state === "failed" &&
+        failed.kind === "coleta_finalizar" &&
+        typeof failed.baseId === "number" &&
+        failed.baseId > 0
+      ) {
+        // Enqueue marca finalizadaLocal cedo; reverte para a UI não mentir.
+        await useColetaDaySnapshotStore.getState().patchEstadoBase(failed.baseId, {
+          finalizadaLocal: false,
+          modoFinalizar: undefined,
+        });
+        useColetaTransferPendingStore.getState().notifyFinalizarRevertido(failed.baseId, msg);
+      }
       if (!finalizarAguardandoVolume && !camposFaltando) {
         useOutboxStore.getState().setLastSyncError(msg);
       }
