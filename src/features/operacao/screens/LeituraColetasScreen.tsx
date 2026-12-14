@@ -188,6 +188,20 @@ export default function LeituraColetasScreen() {
   }, [currentUser?.id, currentUser?.uid]);
   const photoCaptureActive = usePhotoCaptureStore((s) => s.hardwareBusy);
   const pendingSelectRef = useRef<{ baseId?: number; baseNome?: string } | null>(null);
+  /** Evita /situacao atrasada regredir base importada de Coletada → Pendente. */
+  const stickyImportStatusRef = useRef<{
+    baseId?: number;
+    baseNome?: string;
+    dataOperacao: string;
+    status: SituacaoBaseColeta["status"];
+    id_execucao?: number | null;
+    total?: number;
+    shopee?: number;
+    mercado_livre?: number;
+    avulso?: number;
+  } | null>(null);
+  const dataOperacaoRef = useRef(dataOperacao);
+  dataOperacaoRef.current = dataOperacao;
   const [permission, requestPermission] = useCameraPermissions();
   const [bases, setBases] = useState<BaseItem[]>([]);
   const [base, setBase] = useState("");
@@ -1053,6 +1067,36 @@ export default function LeituraColetasScreen() {
         } else if (local?.idExecucao && !item.id_execucao) {
           merged = { ...item, id_execucao: local.idExecucao };
         }
+        const sticky = stickyImportStatusRef.current;
+        const stickyDia = String(dataOperacaoRef.current || "").slice(0, 10);
+        const matchSticky =
+          sticky &&
+          sticky.dataOperacao === stickyDia &&
+          ((sticky.baseId && sticky.baseId === merged.base_id) ||
+            (sticky.baseNome && sticky.baseNome === merged.base));
+        if (matchSticky && sticky) {
+          const serverOk =
+            merged.status === sticky.status ||
+            merged.status === "coletado" ||
+            merged.status === "sem_volume";
+          if (serverOk) {
+            stickyImportStatusRef.current = null;
+          } else if (merged.status !== sticky.status) {
+            merged = {
+              ...merged,
+              status: sticky.status,
+              id_execucao: sticky.id_execucao ?? merged.id_execucao,
+              total: Math.max(Number(merged.total) || 0, Number(sticky.total) || 0),
+              shopee: Math.max(Number(merged.shopee) || 0, Number(sticky.shopee) || 0),
+              mercado_livre: Math.max(
+                Number(merged.mercado_livre) || 0,
+                Number(sticky.mercado_livre) || 0
+              ),
+              avulso: Math.max(Number(merged.avulso) || 0, Number(sticky.avulso) || 0),
+              participando: false,
+            };
+          }
+        }
         if (merged.base_id) porId[merged.base_id] = merged;
         if (merged.base) porNome[merged.base] = merged;
       });
@@ -1071,8 +1115,6 @@ export default function LeituraColetasScreen() {
     [aplicarSituacaoItens]
   );
 
-  const dataOperacaoRef = useRef(dataOperacao);
-  dataOperacaoRef.current = dataOperacao;
   /** Schema buscado online antes do snapshot existir (bases/situação em paralelo). */
   const pendingCamposAvulsoRef = useRef<Record<string, AvulsoCampoSchema[]> | null>(null);
 
@@ -4345,6 +4387,17 @@ export default function LeituraColetasScreen() {
           // Otimista: move a base para Coletada/Em coleta antes do GET /situacao.
           if (statusNorm && (baseId || baseNomeSel)) {
             const totais = result?.totais;
+            stickyImportStatusRef.current = {
+              baseId: baseId || undefined,
+              baseNome: baseNomeSel || undefined,
+              dataOperacao: String(dataOperacao || "").slice(0, 10),
+              status: statusNorm as SituacaoBaseColeta["status"],
+              id_execucao: result?.id_execucao ?? null,
+              total: Number(totais?.total ?? 0),
+              shopee: Number(totais?.shopee ?? 0),
+              mercado_livre: Number(totais?.mercado_livre ?? 0),
+              avulso: Number(totais?.avulso ?? 0),
+            };
             setSituacaoPorBaseId((prev) => {
               if (!baseId) return prev;
               const atual = prev[baseId];

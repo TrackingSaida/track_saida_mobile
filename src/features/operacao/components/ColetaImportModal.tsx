@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -31,6 +31,14 @@ type Props = {
 
 type Step = "file" | "preview" | "result";
 
+function labelStatusBase(status?: string | null): string {
+  const s = String(status || "").trim().toLowerCase();
+  if (s === "coletado") return "Coletada";
+  if (s === "em_coleta") return "Em coleta";
+  if (s === "sem_volume") return "Sem volume";
+  return "";
+}
+
 export default function ColetaImportModal({
   visible,
   baseNome,
@@ -47,24 +55,41 @@ export default function ColetaImportModal({
     mimeType?: string | null;
   } | null>(null);
   const [preview, setPreview] = useState<ColetaImportPreview | null>(null);
-  const [resultMsg, setResultMsg] = useState("");
+  const [resultHeadline, setResultHeadline] = useState("");
+  const [resultTotais, setResultTotais] = useState("");
+  const [resultStatusLabel, setResultStatusLabel] = useState("");
+  const [resultCounts, setResultCounts] = useState("");
+  const [geoPending, setGeoPending] = useState(false);
+  const [geoRunning, setGeoRunning] = useState(false);
   const [geoOk, setGeoOk] = useState(0);
   const [geoFail, setGeoFail] = useState(0);
   const [geoProgress, setGeoProgress] = useState("");
+  const [geoDoneMsg, setGeoDoneMsg] = useState("");
+  const geoGenRef = useRef(0);
 
   const reset = useCallback(() => {
+    geoGenRef.current += 1;
     setStep("file");
     setBusy(false);
     setFileMeta(null);
     setPreview(null);
-    setResultMsg("");
+    setResultHeadline("");
+    setResultTotais("");
+    setResultStatusLabel("");
+    setResultCounts("");
+    setGeoPending(false);
+    setGeoRunning(false);
     setGeoOk(0);
     setGeoFail(0);
     setGeoProgress("");
+    setGeoDoneMsg("");
   }, []);
 
   const handleClose = () => {
-    if (busy) return;
+    if (busy && step !== "result") return;
+    if (step === "result" && geoRunning) {
+      Alert.alert("Importação ok", "Mapa segue em segundo plano.");
+    }
     reset();
     onClose();
   };
@@ -118,28 +143,50 @@ export default function ColetaImportModal({
   };
 
   const geocodeLotes = async (ids: number[]) => {
+    const gen = geoGenRef.current;
+    const stillActive = () => gen === geoGenRef.current;
     if (!ids.length) {
+      if (!stillActive()) return;
+      setGeoPending(false);
+      setGeoRunning(false);
       setGeoOk(0);
       setGeoFail(0);
+      setGeoProgress("");
+      setGeoDoneMsg("");
       return;
     }
+    setGeoPending(true);
+    setGeoRunning(true);
+    setGeoProgress(`0/${ids.length}`);
+    setGeoDoneMsg("");
     let ok = 0;
     let fail = 0;
     const chunk = 20;
     for (let i = 0; i < ids.length; i += chunk) {
+      if (!stillActive()) return;
       const slice = ids.slice(i, i + chunk);
-      setGeoProgress(`${Math.min(i + slice.length, ids.length)}/${ids.length}`);
       try {
         const res = await geocodeImportColeta(slice);
+        if (!stillActive()) return;
         ok += Number(res.com_coordenada || 0);
         fail += Number(res.falhas || 0);
       } catch {
+        if (!stillActive()) return;
         fail += slice.length;
       }
+      if (!stillActive()) return;
+      setGeoProgress(`${Math.min(i + slice.length, ids.length)}/${ids.length}`);
+      setGeoOk(ok);
+      setGeoFail(fail);
     }
-    setGeoOk(ok);
-    setGeoFail(fail);
+    if (!stillActive()) return;
+    setGeoRunning(false);
     setGeoProgress("");
+    setGeoDoneMsg(
+      fail > 0
+        ? `Mapa atualizado. ${ok} com pin · ${fail} sem pin.`
+        : `Mapa atualizado. ${ok} endereço${ok === 1 ? "" : "s"} com pin.`
+    );
   };
 
   const confirmar = async () => {
@@ -154,14 +201,37 @@ export default function ColetaImportModal({
         dataOperacao,
         linhas,
       });
-      setResultMsg(
-        `Importados ${data.inseridos}. Adotados ${data.adotados}. Pulados ${data.pulados}.`
+      const inseridos = Number(data.inseridos || 0);
+      const adotados = Number(data.adotados || 0);
+      const pulados = Number(data.pulados || 0);
+      const gravados = inseridos + adotados;
+      const statusRaw = String(data.status_base || "").trim().toLowerCase();
+      const statusNorm =
+        statusRaw === "coletado" || statusRaw === "em_coleta" || statusRaw === "sem_volume"
+          ? statusRaw
+          : gravados > 0
+            ? "coletado"
+            : "";
+      setResultHeadline(
+        gravados > 0
+          ? `${gravados} pacote${gravados === 1 ? "" : "s"} gravado${gravados === 1 ? "" : "s"} na base ${baseNome}.`
+          : `Nenhum pacote novo. ${pulados} já existiam.`
       );
+      setResultTotais(
+        `Total Flex ${data.contagem?.mercado_livre || 0}, Shopee ${data.contagem?.shopee || 0}, Avulso ${data.contagem?.avulso || 0}.`
+      );
+      setResultCounts(`Importados: ${inseridos} · Adotados: ${adotados} · Pulados: ${pulados}`);
+      setResultStatusLabel(labelStatusBase(statusNorm));
+      const geoIds = data.geocode_pendentes || [];
+      setGeoPending(geoIds.length > 0);
+      setGeoOk(0);
+      setGeoFail(0);
+      setGeoProgress(geoIds.length ? `0/${geoIds.length}` : "");
+      setGeoDoneMsg("");
       setStep("result");
       setBusy(false);
       onDone(data);
-      // Geocode em background; não mantém o modal travado.
-      await geocodeLotes(data.geocode_pendentes || []);
+      await geocodeLotes(geoIds);
     } catch (err) {
       Alert.alert("Confirmação", formatApiError(err, "Falha ao confirmar."));
       setBusy(false);
@@ -193,7 +263,27 @@ export default function ColetaImportModal({
       paddingBottom: 24,
     },
     title: { fontSize: 18, fontWeight: "700", color: colors.text, marginBottom: 4 },
+    successTitle: { fontSize: 17, fontWeight: "700", color: colors.success, marginBottom: 8 },
     sub: { color: colors.textSecondary, marginBottom: 12 },
+    body: { color: colors.text, marginBottom: 8, fontSize: 15, lineHeight: 22 },
+    statusChip: {
+      alignSelf: "flex-start",
+      borderRadius: 999,
+      borderWidth: 1.5,
+      borderColor: "#198754",
+      backgroundColor: "rgba(25, 135, 84, 0.18)",
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      marginBottom: 10,
+    },
+    statusChipText: { color: "#0f5132", fontSize: 12, fontWeight: "700" },
+    geoBox: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      paddingTop: 12,
+      marginTop: 4,
+      marginBottom: 8,
+    },
     badgeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
     badge: {
       backgroundColor: colors.background,
@@ -233,7 +323,7 @@ export default function ColetaImportModal({
       <Pressable style={styles.backdrop} onPress={handleClose}>
         <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
           <Text style={styles.title}>Importar arquivo</Text>
-          <Text style={styles.sub}>Base: {baseNome}</Text>
+          {step !== "result" ? <Text style={styles.sub}>Base: {baseNome}</Text> : null}
 
           {step === "file" ? (
             <View>
@@ -322,20 +412,36 @@ export default function ColetaImportModal({
 
           {step === "result" ? (
             <View>
-              <Text style={styles.sub}>{resultMsg}</Text>
-              <Text style={styles.sub}>
-                Com mapa: {geoOk} · Sem pin: {geoFail}
-                {geoProgress ? ` · Localizando ${geoProgress}` : ""}
-              </Text>
-              <TouchableOpacity
-                style={styles.btnPrimary}
-                onPress={() => {
-                  reset();
-                  onClose();
-                }}
-                disabled={busy}
-              >
-                <Text style={styles.btnText}>Fechar</Text>
+              <Text style={styles.successTitle}>Importação concluída</Text>
+              <Text style={styles.body}>{resultHeadline}</Text>
+              {resultStatusLabel ? (
+                <View style={styles.statusChip}>
+                  <Text style={styles.statusChipText}>Base agora: {resultStatusLabel}</Text>
+                </View>
+              ) : null}
+              {resultTotais ? <Text style={styles.sub}>{resultTotais}</Text> : null}
+              {resultCounts ? <Text style={styles.sub}>{resultCounts}</Text> : null}
+
+              {geoPending ? (
+                <View style={styles.geoBox}>
+                  {geoRunning ? (
+                    <Text style={styles.sub}>
+                      Localizando endereços no mapa (opcional). Pode fechar — isso não desfaz a
+                      importação.
+                    </Text>
+                  ) : null}
+                  {geoProgress ? (
+                    <Text style={styles.sub}>Localizando no mapa… {geoProgress}</Text>
+                  ) : null}
+                  {geoDoneMsg ? <Text style={styles.body}>{geoDoneMsg}</Text> : null}
+                  <Text style={styles.sub}>
+                    Com mapa: {geoOk} · Sem pin: {geoFail}
+                  </Text>
+                </View>
+              ) : null}
+
+              <TouchableOpacity style={styles.btnPrimary} onPress={handleClose}>
+                <Text style={styles.btnText}>Pronto</Text>
               </TouchableOpacity>
             </View>
           ) : null}
