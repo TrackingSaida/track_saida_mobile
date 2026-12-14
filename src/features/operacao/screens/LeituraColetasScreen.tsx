@@ -1326,6 +1326,7 @@ export default function LeituraColetasScreen() {
   const transferTotaisEpoch = useColetaTransferPendingStore((s) => s.totaisEpoch);
   const transferLastTotaisBaseId = useColetaTransferPendingStore((s) => s.lastTotaisBaseId);
   const leituraDescartadaEpoch = useColetaTransferPendingStore((s) => s.leituraDescartadaEpoch);
+  const finalizarRevertidoEpoch = useColetaTransferPendingStore((s) => s.finalizarRevertidoEpoch);
 
   React.useEffect(() => {
     void useColetaTransferPendingStore.getState().hydrate();
@@ -1399,6 +1400,30 @@ export default function LeituraColetasScreen() {
       return next;
     });
   }, [baseSelecionada?.id_base, leituraDescartadaEpoch]);
+
+  React.useEffect(() => {
+    const reverted = useColetaTransferPendingStore.getState().consumeFinalizarRevertido();
+    if (!reverted) return;
+    const baseId = baseSelecionada?.id_base;
+    if (!baseId || reverted.baseId !== baseId) return;
+    setManualAcrescentar(false);
+    setSituacaoPorBaseId((prev) => {
+      const atual = prev[baseId];
+      if (!atual) return prev;
+      if (atual.status !== "coletado" && atual.status !== "sem_volume") return prev;
+      return {
+        ...prev,
+        [baseId]: {
+          ...atual,
+          status: "em_coleta",
+          participando: true,
+        },
+      };
+    });
+    if (reverted.mensagem) {
+      pushFeedback("erro", reverted.mensagem);
+    }
+  }, [baseSelecionada?.id_base, finalizarRevertidoEpoch, pushFeedback]);
 
   const resolverPendenciaTransferencia = useCallback(
     async (pendencia: ColetaTransferPending, decidir: "transferir" | "nao") => {

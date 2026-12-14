@@ -292,6 +292,19 @@ export async function enqueueColetaFinalizar(params: {
       a.dataOperacao === params.dataOperacao
   );
   if (existing) {
+    const reabriuFailed = existing.state === "failed" || existing.state === "syncing";
+    // Re-finalizar após failed: drain só processa pending — precisa reabrir a ação.
+    if (reabriuFailed) {
+      await persistAction({
+        ...existing,
+        state: "pending",
+        attempts: 0,
+        lastError: undefined,
+        finalizarModo: params.modo,
+        idExecucao: params.idExecucao ?? existing.idExecucao,
+      });
+      await useOutboxStore.getState().refresh();
+    }
     await useColetaDaySnapshotStore.getState().patchEstadoBase(params.baseId, {
       finalizadaLocal: true,
       modoFinalizar: params.modo,
@@ -303,7 +316,7 @@ export async function enqueueColetaFinalizar(params: {
         client_action_id: existing.clientActionId,
         props: {
           kind: "coleta_finalizar",
-          source: "existing",
+          source: reabriuFailed ? "retry_existing_failed" : "existing",
           base_id: params.baseId,
         },
       })
