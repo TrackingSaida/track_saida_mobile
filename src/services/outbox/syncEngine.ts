@@ -248,13 +248,15 @@ async function resolveColetaFinalizarNoopSemVolume(
       finalizadaLocal: false,
       modoFinalizar: undefined,
     });
-    // Realinha badge/resumo sem mensagem de erro (Fila não deve alarmar).
-    useColetaTransferPendingStore.getState().notifyFinalizarRevertido(baseId);
-    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
   }
   await removeAction(action.actionId);
   auditSync("sync_finalizar_noop_sem_volume", action, "coleta_finalizar_422_sem_volume");
   await useOutboxStore.getState().refresh();
+  if (baseId > 0) {
+    // Mesma ordem do sync OK: refresh outbox → depois notifica a UI.
+    useColetaTransferPendingStore.getState().notifyFinalizarRevertido(baseId);
+    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+  }
   const stillFailed = (await loadManifest()).actions.some((a) => a.state === "failed");
   if (!stillFailed) {
     useOutboxStore.getState().setLastSyncError(null);
@@ -726,10 +728,15 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
       pendentesLeitura: 0,
       modoFinalizar: current.finalizarModo || "coletado",
     });
-    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+    // bumpTotaisEpoch só depois de removeAction+refresh — senão a UI ainda vê
+    // finalizar na outbox e não pinta Coletada.
   }
 
   await removeAction(action.actionId);
+  if (current.kind === "coleta_finalizar" && baseId > 0) {
+    await useOutboxStore.getState().refresh();
+    useColetaTransferPendingStore.getState().bumpTotaisEpoch(baseId);
+  }
   auditSync("sync_ok", current);
   trackSyncStage("api_ok", current, startedAt);
 }
@@ -1448,6 +1455,7 @@ async function rollbackLocalStateOnDiscard(action: OutboxDeliveryAction): Promis
       modoFinalizar: undefined,
       idExecucao: prev.idExecucao,
     });
+    useColetaTransferPendingStore.getState().notifyFinalizarRevertido(baseId);
   }
 }
 

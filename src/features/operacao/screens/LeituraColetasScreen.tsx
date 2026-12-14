@@ -1336,60 +1336,17 @@ export default function LeituraColetasScreen() {
   const transferLastTotaisBaseId = useColetaTransferPendingStore((s) => s.lastTotaisBaseId);
   const leituraDescartadaEpoch = useColetaTransferPendingStore((s) => s.leituraDescartadaEpoch);
   const finalizarRevertidoEpoch = useColetaTransferPendingStore((s) => s.finalizarRevertidoEpoch);
+  const baseIdSelecionada = baseSelecionada?.id_base;
+  /** Fingerprint dos finalizar abertos — muda quando algum sai/entra na outbox. */
+  const outboxFinalizarFingerprint = useOutboxStore((s) =>
+    s.actions
+      .filter((a) => a.kind === "coleta_finalizar" && a.state !== "done" && a.baseId != null)
+      .map((a) => `${a.baseId}:${a.actionId}:${a.state}`)
+      .sort()
+      .join("|")
+  );
 
-  React.useEffect(() => {
-    void useColetaTransferPendingStore.getState().hydrate();
-  }, []);
-
-  React.useEffect(() => {
-    const baseId = baseSelecionada?.id_base;
-    if (!baseId || transferLastTotaisBaseId !== baseId) return;
-    const local =
-      useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]?.totaisLocais;
-    if (local) {
-      const normalizado: TotaisColetaBase = {
-        shopee: Number(local.shopee) || 0,
-        mercado_livre: Number(local.mercado_livre) || 0,
-        avulso: Number(local.avulso) || 0,
-        total:
-          (Number(local.shopee) || 0) +
-          (Number(local.mercado_livre) || 0) +
-          (Number(local.avulso) || 0),
-      };
-      const prev = lastTotaisLocaisRef.current;
-      lastTotaisLocaisRef.current = normalizado;
-      if (prev) {
-        const dShopee = normalizado.shopee - (Number(prev.shopee) || 0);
-        const dMl = normalizado.mercado_livre - (Number(prev.mercado_livre) || 0);
-        const dAvulso = normalizado.avulso - (Number(prev.avulso) || 0);
-        if (dShopee || dMl || dAvulso) {
-          const aplicarDelta = (atual: TotaisColetaBase): TotaisColetaBase => {
-            const shopee = Math.max(0, (Number(atual.shopee) || 0) + dShopee);
-            const mercado_livre = Math.max(0, (Number(atual.mercado_livre) || 0) + dMl);
-            const avulso = Math.max(0, (Number(atual.avulso) || 0) + dAvulso);
-            return { shopee, mercado_livre, avulso, total: shopee + mercado_livre + avulso };
-          };
-          // Rollback/descarte (já coletado, QR-only, descarte): sessão + Resumo acompanham o snapshot.
-          setTotaisSessao(aplicarDelta);
-          setTotaisColeta(aplicarDelta);
-        }
-      } else {
-        // Sem espelho: sobe o dia se o snapshot tiver mais; se zerou no sync, zera a sessão.
-        if ((Number(normalizado.total) || 0) <= 0) {
-          setTotaisSessao(TOTAIS_VAZIOS);
-        }
-        setTotaisColeta((atual) => maxTotaisColeta(atual, normalizado));
-      }
-    }
-    const feedback = useColetaTransferPendingStore.getState().consumeFeedback();
-    if (feedback && feedback.baseId === baseId) {
-      pushFeedback(
-        feedback.tipo === "ja_coletado" ? "duplicado" : "info",
-        feedback.mensagem,
-        feedback.codigo
-      );
-    }
-    // Após sync OK do finalizar (saiu da outbox + finalizadaLocal), pinta Coletada.
+  const pintarColetadaSeFinalizarOk = useCallback((baseId: number) => {
     const localSnap =
       useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId];
     const finalizarAberto = useOutboxStore.getState().actions.some(
@@ -1398,31 +1355,149 @@ export default function LeituraColetasScreen() {
         a.baseId === baseId &&
         a.state !== "done"
     );
-    if (localSnap?.finalizadaLocal && !finalizarAberto) {
-      setSituacaoPorBaseId((prev) => {
-        const atual = prev[baseId];
-        if (!atual) return prev;
-        const nextStatus =
-          localSnap.modoFinalizar === "sem_volume" ? "sem_volume" : "coletado";
-        if (atual.status === nextStatus && !atual.participando) return prev;
-        return {
-          ...prev,
-          [baseId]: {
-            ...atual,
-            status: nextStatus,
-            participando: false,
-            id_execucao: localSnap.idExecucao ?? atual.id_execucao,
-          },
+    if (!localSnap?.finalizadaLocal || finalizarAberto) return;
+    const nextStatus =
+      localSnap.modoFinalizar === "sem_volume" ? "sem_volume" : "coletado";
+    const nextIdExec = localSnap.idExecucao;
+    setSituacaoPorBaseId((prev) => {
+      const atual = prev[baseId];
+      if (!atual) return prev;
+      if (atual.status === nextStatus && !atual.participando) return prev;
+      return {
+        ...prev,
+        [baseId]: {
+          ...atual,
+          status: nextStatus,
+          participando: false,
+          id_execucao: nextIdExec ?? atual.id_execucao,
+        },
+      };
+    });
+    setSituacaoPorNome((prev) => {
+      const entry = Object.entries(prev).find(([, s]) => s.base_id === baseId);
+      if (!entry) return prev;
+      const [nome, atual] = entry;
+      if (atual.status === nextStatus && !atual.participando) return prev;
+      return {
+        ...prev,
+        [nome]: {
+          ...atual,
+          status: nextStatus,
+          participando: false,
+          id_execucao: nextIdExec ?? atual.id_execucao,
+        },
+      };
+    });
+  }, []);
+
+  const reverterFinalizarLocalNaUi = useCallback((baseId: number) => {
+    setSituacaoPorBaseId((prev) => {
+      const atual = prev[baseId];
+      if (!atual) return prev;
+      if (atual.status !== "coletado" && atual.status !== "sem_volume") return prev;
+      return {
+        ...prev,
+        [baseId]: {
+          ...atual,
+          status: "em_coleta",
+          participando: true,
+        },
+      };
+    });
+    setSituacaoPorNome((prev) => {
+      const entry = Object.entries(prev).find(([, s]) => s.base_id === baseId);
+      if (!entry) return prev;
+      const [nome, atual] = entry;
+      if (atual.status !== "coletado" && atual.status !== "sem_volume") return prev;
+      return {
+        ...prev,
+        [nome]: {
+          ...atual,
+          status: "em_coleta",
+          participando: true,
+        },
+      };
+    });
+  }, []);
+
+  React.useEffect(() => {
+    void useColetaTransferPendingStore.getState().hydrate();
+  }, []);
+
+  React.useEffect(() => {
+    const bumpedBaseId = transferLastTotaisBaseId;
+    if (!bumpedBaseId) return;
+    const selectedId = baseSelecionada?.id_base;
+    // Totais/feedback só na base aberta; badge Coletada aplica na base do bump.
+    if (selectedId === bumpedBaseId) {
+      const local =
+        useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[bumpedBaseId]
+          ?.totaisLocais;
+      if (local) {
+        const normalizado: TotaisColetaBase = {
+          shopee: Number(local.shopee) || 0,
+          mercado_livre: Number(local.mercado_livre) || 0,
+          avulso: Number(local.avulso) || 0,
+          total:
+            (Number(local.shopee) || 0) +
+            (Number(local.mercado_livre) || 0) +
+            (Number(local.avulso) || 0),
         };
-      });
+        const prev = lastTotaisLocaisRef.current;
+        lastTotaisLocaisRef.current = normalizado;
+        if (prev) {
+          const dShopee = normalizado.shopee - (Number(prev.shopee) || 0);
+          const dMl = normalizado.mercado_livre - (Number(prev.mercado_livre) || 0);
+          const dAvulso = normalizado.avulso - (Number(prev.avulso) || 0);
+          if (dShopee || dMl || dAvulso) {
+            const aplicarDelta = (atual: TotaisColetaBase): TotaisColetaBase => {
+              const shopee = Math.max(0, (Number(atual.shopee) || 0) + dShopee);
+              const mercado_livre = Math.max(0, (Number(atual.mercado_livre) || 0) + dMl);
+              const avulso = Math.max(0, (Number(atual.avulso) || 0) + dAvulso);
+              return { shopee, mercado_livre, avulso, total: shopee + mercado_livre + avulso };
+            };
+            // Rollback/descarte (já coletado, QR-only, descarte): sessão + Resumo acompanham o snapshot.
+            setTotaisSessao(aplicarDelta);
+            setTotaisColeta(aplicarDelta);
+          }
+        } else {
+          // Sem espelho: sobe o dia se o snapshot tiver mais; se zerou no sync, zera a sessão.
+          if ((Number(normalizado.total) || 0) <= 0) {
+            setTotaisSessao(TOTAIS_VAZIOS);
+          }
+          setTotaisColeta((atual) => maxTotaisColeta(atual, normalizado));
+        }
+      }
+      const feedback = useColetaTransferPendingStore.getState().consumeFeedback();
+      if (feedback && feedback.baseId === bumpedBaseId) {
+        pushFeedback(
+          feedback.tipo === "ja_coletado" ? "duplicado" : "info",
+          feedback.mensagem,
+          feedback.codigo
+        );
+      }
     }
+    pintarColetadaSeFinalizarOk(bumpedBaseId);
   }, [
     baseSelecionada?.id_base,
     maxTotaisColeta,
+    pintarColetadaSeFinalizarOk,
     pushFeedback,
     transferLastTotaisBaseId,
     transferTotaisEpoch,
   ]);
+
+  // Quando qualquer finalizar sai/entra na outbox, tenta pintar bases com finalizadaLocal.
+  React.useEffect(() => {
+    const estado = useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId;
+    if (!estado) return;
+    for (const [idStr, local] of Object.entries(estado)) {
+      if (!local?.finalizadaLocal) continue;
+      const baseId = Number(idStr);
+      if (!baseId) continue;
+      pintarColetadaSeFinalizarOk(baseId);
+    }
+  }, [outboxFinalizarFingerprint, pintarColetadaSeFinalizarOk]);
 
   React.useEffect(() => {
     const discarded = useColetaTransferPendingStore.getState().consumeLeituraDescartada();
@@ -1440,33 +1515,24 @@ export default function LeituraColetasScreen() {
   React.useEffect(() => {
     const reverted = useColetaTransferPendingStore.getState().consumeFinalizarRevertido();
     if (!reverted) return;
-    const baseId = baseSelecionada?.id_base;
-    if (!baseId || reverted.baseId !== baseId) return;
-    setManualAcrescentar(false);
-    setSituacaoPorBaseId((prev) => {
-      const atual = prev[baseId];
-      if (!atual) return prev;
-      if (atual.status !== "coletado" && atual.status !== "sem_volume") return prev;
-      return {
-        ...prev,
-        [baseId]: {
-          ...atual,
-          status: "em_coleta",
-          participando: true,
-        },
-      };
-    });
-    // Realinha Resumo ao servidor/snapshot (sem total fantasma após noop/rollback).
-    void carregarResumoBase(baseId);
-    // Só alarma se veio mensagem de erro real (noop silencioso não passa mensagem).
-    if (reverted.mensagem) {
-      pushFeedback("erro", reverted.mensagem);
+    const targetBaseId = reverted.baseId;
+    // Aplica na base do evento (não descarta se o usuário estiver em outra).
+    reverterFinalizarLocalNaUi(targetBaseId);
+    void carregarSituacao();
+    if (baseIdSelecionada === targetBaseId) {
+      setManualAcrescentar(false);
+      void carregarResumoBase(targetBaseId);
+      if (reverted.mensagem) {
+        pushFeedback("erro", reverted.mensagem);
+      }
     }
   }, [
-    baseSelecionada?.id_base,
+    baseIdSelecionada,
     carregarResumoBase,
+    carregarSituacao,
     finalizarRevertidoEpoch,
     pushFeedback,
+    reverterFinalizarLocalNaUi,
   ]);
 
   const resolverPendenciaTransferencia = useCallback(
