@@ -155,6 +155,9 @@ export type ColetaImportConfirmResult = {
   erros: number;
   contagem: Record<string, number>;
   totais?: TotaisColetaBase | null;
+  /** Status operacional da base no seletor (ColetaExecucao). */
+  status_base?: SituacaoBaseColeta["status"] | string | null;
+  id_execucao?: number | null;
   id_coleta?: number;
   id_saidas: number[];
   geocode_pendentes: number[];

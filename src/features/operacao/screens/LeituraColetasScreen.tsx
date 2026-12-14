@@ -4330,8 +4330,87 @@ export default function LeituraColetasScreen() {
         baseNome={baseSelecionada?.base || ""}
         dataOperacao={dataOperacao}
         onClose={() => setImportModalVisible(false)}
-        onDone={() => {
+        onDone={(result) => {
           const baseId = baseSelecionada?.id_base;
+          const baseNomeSel = baseSelecionada?.base || "";
+          const gravou =
+            Number(result?.inseridos || 0) + Number(result?.adotados || 0) > 0;
+          const statusRaw = String(result?.status_base || "").trim().toLowerCase();
+          const statusNorm =
+            statusRaw === "coletado" || statusRaw === "em_coleta" || statusRaw === "sem_volume"
+              ? statusRaw
+              : gravou
+                ? "coletado"
+                : null;
+          // Otimista: move a base para Coletada/Em coleta antes do GET /situacao.
+          if (statusNorm && (baseId || baseNomeSel)) {
+            const totais = result?.totais;
+            setSituacaoPorBaseId((prev) => {
+              if (!baseId) return prev;
+              const atual = prev[baseId];
+              return {
+                ...prev,
+                [baseId]: {
+                  ...(atual || {
+                    base_id: baseId,
+                    base: baseNomeSel,
+                    participantes: [],
+                    participando: false,
+                    pode_ajudar: false,
+                    modo: "codigo",
+                    total: 0,
+                    shopee: 0,
+                    mercado_livre: 0,
+                    avulso: 0,
+                    id_execucao: null,
+                    status: "pendente" as const,
+                  }),
+                  status: statusNorm as SituacaoBaseColeta["status"],
+                  id_execucao: result?.id_execucao ?? atual?.id_execucao ?? null,
+                  total: Number(totais?.total ?? atual?.total ?? 0),
+                  shopee: Number(totais?.shopee ?? atual?.shopee ?? 0),
+                  mercado_livre: Number(totais?.mercado_livre ?? atual?.mercado_livre ?? 0),
+                  avulso: Number(totais?.avulso ?? atual?.avulso ?? 0),
+                  participando: false,
+                },
+              };
+            });
+            if (baseNomeSel) {
+              setSituacaoPorNome((prev) => {
+                const atual = prev[baseNomeSel];
+                const baseIdEff = baseId || atual?.base_id || 0;
+                return {
+                  ...prev,
+                  [baseNomeSel]: {
+                    ...(atual || {
+                      base_id: baseIdEff,
+                      base: baseNomeSel,
+                      participantes: [],
+                      participando: false,
+                      pode_ajudar: false,
+                      modo: "codigo",
+                      total: 0,
+                      shopee: 0,
+                      mercado_livre: 0,
+                      avulso: 0,
+                      id_execucao: null,
+                      status: "pendente" as const,
+                    }),
+                    base_id: baseIdEff,
+                    status: statusNorm as SituacaoBaseColeta["status"],
+                    id_execucao: result?.id_execucao ?? atual?.id_execucao ?? null,
+                    total: Number(totais?.total ?? atual?.total ?? 0),
+                    shopee: Number(totais?.shopee ?? atual?.shopee ?? 0),
+                    mercado_livre: Number(totais?.mercado_livre ?? atual?.mercado_livre ?? 0),
+                    avulso: Number(totais?.avulso ?? atual?.avulso ?? 0),
+                    participando: false,
+                  },
+                };
+              });
+            }
+            setGruposExpandidos((prev) => ({ ...prev, [statusNorm]: true }));
+            if (totais) setTotaisColeta(totais);
+          }
           if (baseId) void carregarResumoBase(baseId);
           void carregarSituacao();
         }}

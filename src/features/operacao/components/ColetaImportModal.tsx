@@ -17,6 +17,7 @@ import {
   confirmarImportColeta,
   geocodeImportColeta,
   previewImportColeta,
+  type ColetaImportConfirmResult,
   type ColetaImportPreview,
 } from "../coletasApi";
 
@@ -25,7 +26,7 @@ type Props = {
   baseNome: string;
   dataOperacao?: string | null;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (result?: ColetaImportConfirmResult) => void;
 };
 
 type Step = "file" | "preview" | "result";
@@ -158,7 +159,7 @@ export default function ColetaImportModal({
       );
       setStep("result");
       setBusy(false);
-      onDone();
+      onDone(data);
       // Geocode em background; não mantém o modal travado.
       await geocodeLotes(data.geocode_pendentes || []);
     } catch (err) {
