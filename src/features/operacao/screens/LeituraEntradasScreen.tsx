@@ -32,7 +32,7 @@ import {
 import { formatApiError } from "../../../utils/formatApiError";
 import { playSound } from "../../../utils/sound";
 import { ScanFrameOverlay } from "../components/ScanFrameOverlay";
-import { classifyCodigoParaOperacao, inferServicoSaida } from "../parseCodigoQr";
+import { classifyCodigoParaOperacao, inferServicoSaida, isMlQrCompleto } from "../parseCodigoQr";
 import {
   getEntradaAguardando,
   getEntradaResumoDia,
@@ -61,6 +61,8 @@ interface LeituraEntradaItem {
 }
 
 const SCAN_DEBOUNCE_MS = 1500;
+/** QR completo do ML já enviado para upgrade — evita loop com etiqueta parada na câmera. */
+const qrUpgradeEnviado = new Set<string>();
 /** Intervalo mínimo entre bips após confirmação da API (evita frame duplicado sem travar a câmera). */
 const SCAN_UNLOCK_MS = 180;
 /** Máximo de itens na lista da sessão (contadores do dia usam resumo, não este array). */
@@ -642,10 +644,12 @@ export default function LeituraEntradasScreen() {
         return;
       }
       const c = classified.codigo.trim().toUpperCase();
-      if (isRecentlyScanned(rawStr) || isRecentlyScanned(c)) {
-        // Mesmo QR ainda no frame: não trava o scanner sequencial.
-        return;
-      }
+      const qrCompletoMl = isMlQrCompleto(classified.qr_payload_raw);
+      // Sempre debounce do texto bruto (evita loop com QR parado no frame).
+      if (isRecentlyScanned(rawStr)) return;
+      if (!qrCompletoMl && isRecentlyScanned(c)) return;
+      // Um upgrade de QR por código nesta sessão de app.
+      if (qrCompletoMl && qrUpgradeEnviado.has(c)) return;
 
       markScanned(rawStr);
       markScanned(c);
@@ -663,16 +667,19 @@ export default function LeituraEntradasScreen() {
           origem: origem === "leitor" ? "manual" : origem,
           qr_payload_raw: classified.qr_payload_raw,
         });
+        if (qrCompletoMl) qrUpgradeEnviado.add(c);
         const servico = labelServicoUi(res.servico, c);
         const idSaida = res.id_saida;
         if (res.qr_atualizado) {
-          appendLeitura({ codigo: c, servico, status: "sucesso", id_saida: idSaida });
+          // Só atualiza etiqueta — não soma de novo em "Nesta sessão".
           playSound("success");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           pushFeedback("sucesso", "QR da etiqueta salvo", c);
         } else if (res.qr_alerta) {
-          appendLeitura({ codigo: c, servico, status: "sucesso", id_saida: idSaida });
-          if (!res.ja_existia) aplicarResumoLocal(servico);
+          if (!res.ja_existia) {
+            appendLeitura({ codigo: c, servico, status: "sucesso", id_saida: idSaida });
+            aplicarResumoLocal(servico);
+          }
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
           pushFeedback(
@@ -692,22 +699,32 @@ export default function LeituraEntradasScreen() {
         const ax = err as {
           response?: {
             status?: number;
-            data?: { code?: string; qr_alerta?: boolean; qr_alerta_mensagem?: string };
+            data?: {
+              code?: string;
+              qr_alerta?: boolean;
+              qr_alerta_mensagem?: string;
+              qr_atualizado?: boolean;
+            };
           };
         };
         if (ax.response?.status === 409 || ax.response?.data?.code === "JA_NA_BASE") {
+          if (qrCompletoMl) qrUpgradeEnviado.add(c);
           playSound("warn");
-          appendLeitura({
-            codigo: c,
-            servico: labelServicoUi(undefined, c),
-            status: "duplicado",
-          });
+          if (!qrCompletoMl) {
+            appendLeitura({
+              codigo: c,
+              servico: labelServicoUi(undefined, c),
+              status: "duplicado",
+            });
+          }
           pushFeedback(
             "duplicado",
             ax.response?.data?.qr_alerta
               ? ax.response.data.qr_alerta_mensagem ||
                   "Bipe de novo o QR do Mercado Livre para a etiqueta"
-              : "Já teve entrada na base",
+              : ax.response?.data?.qr_atualizado
+                ? "QR da etiqueta salvo"
+                : "Já teve entrada na base",
             c
           );
         } else {

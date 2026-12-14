@@ -91,6 +91,7 @@ import * as Haptics from "expo-haptics";
 import { ScanFrameOverlay } from "../components/ScanFrameOverlay";
 import { listarCategoriasG, type CategoriaG } from "../pacoteGApi";
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
+import ColetaImportModal from "../components/ColetaImportModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
 import { classifyCodigoParaOperacao, type ClassifyCodigoOperacaoResult } from "../parseCodigoQr";
 import {
@@ -233,6 +234,7 @@ export default function LeituraColetasScreen() {
   const [modoManual, setModoManual] = useState(false);
   const [opcoesCameraAbertas, setOpcoesCameraAbertas] = useState(false);
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
+  const [importModalVisible, setImportModalVisible] = useState(false);
   /** PRD-020.1: true = foto fica local e entra na outbox. */
   const [avulsoDeferUpload, setAvulsoDeferUpload] = useState(false);
   const holdScannerCamera = avulsoModalVisible || photoCaptureActive;
@@ -3548,15 +3550,12 @@ export default function LeituraColetasScreen() {
         </View>
       ) : null}
 
-      {baseSelecionadaOk && !ignorarColeta && (podeLancarAvulso || podeMarcarSemVolume) ? (
+      {baseSelecionadaOk && !ignorarColeta && (podeLancarAvulso || podeMarcarSemVolume || podeLerColeta) ? (
         <View style={styles.outrasAcoesCard}>
           <Text style={styles.sectionTitleHome}>Outras ações nesta base</Text>
           {podeLancarAvulso ? (
             <TouchableOpacity
-              style={[
-                styles.outrasAcoesRow,
-                !podeMarcarSemVolume ? { borderBottomWidth: 0 } : null,
-              ]}
+              style={styles.outrasAcoesRow}
               onPress={() => {
                 void (async () => {
                   setAvulsoDeferUpload(!(await isOnline()));
@@ -3570,6 +3569,32 @@ export default function LeituraColetasScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.outrasAcoesTitle}>Lançar avulso</Text>
                 <Text style={styles.outrasAcoesSub}>Registrar item sem código de barras</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          ) : null}
+          {podeLerColeta && mostrarLeitura ? (
+            <TouchableOpacity
+              style={[
+                styles.outrasAcoesRow,
+                !podeMarcarSemVolume ? { borderBottomWidth: 0 } : null,
+              ]}
+              onPress={() => {
+                void (async () => {
+                  if (!(await isOnline())) {
+                    Alert.alert("Importar arquivo", "É preciso estar online para importar a planilha.");
+                    return;
+                  }
+                  setImportModalVisible(true);
+                })();
+              }}
+              disabled={loading}
+              accessibilityRole="button"
+              accessibilityLabel="Importar arquivo"
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.outrasAcoesTitle}>Importar arquivo</Text>
+                <Text style={styles.outrasAcoesSub}>CSV ou Excel lido em outro sistema</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
@@ -4298,6 +4323,18 @@ export default function LeituraColetasScreen() {
         deferPhotoUpload={avulsoDeferUpload}
         onClose={() => setAvulsoModalVisible(false)}
         onConfirm={handleLancarAvulso}
+      />
+
+      <ColetaImportModal
+        visible={importModalVisible}
+        baseNome={baseSelecionada?.base || ""}
+        dataOperacao={dataOperacao}
+        onClose={() => setImportModalVisible(false)}
+        onDone={() => {
+          const baseId = baseSelecionada?.id_base;
+          if (baseId) void carregarResumoBase(baseId);
+          void carregarSituacao();
+        }}
       />
     </ScrollView>
       </View>

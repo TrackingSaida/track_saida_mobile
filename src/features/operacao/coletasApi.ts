@@ -119,6 +119,93 @@ export async function enviarColetaUnica({
   return data;
 }
 
+export type ColetaImportLinha = {
+  linha?: number;
+  pacote?: string;
+  cliente?: string | null;
+  endereco_raw?: string | null;
+  acao?: string;
+  motivo?: string | null;
+  servico?: string | null;
+  servico_key?: string | null;
+  codigo?: string | null;
+  codigo_exibicao?: string | null;
+  endereco?: Record<string, unknown> | null;
+  campos_avulso?: Record<string, string> | null;
+};
+
+export type ColetaImportPreview = {
+  base?: string;
+  total_linhas: number;
+  total_importar: number;
+  total_flex: number;
+  total_shopee: number;
+  total_avulso: number;
+  total_pular: number;
+  total_erro: number;
+  enderecos_completos: number;
+  enderecos_incompletos: number;
+  linhas: ColetaImportLinha[];
+};
+
+export type ColetaImportConfirmResult = {
+  inseridos: number;
+  adotados: number;
+  pulados: number;
+  erros: number;
+  contagem: Record<string, number>;
+  totais?: TotaisColetaBase | null;
+  id_coleta?: number;
+  id_saidas: number[];
+  geocode_pendentes: number[];
+};
+
+export type ColetaImportGeocodeResult = {
+  processados: number;
+  com_coordenada: number;
+  falhas: number;
+};
+
+export async function previewImportColeta(params: {
+  base: string;
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+}): Promise<ColetaImportPreview> {
+  const form = new FormData();
+  form.append("file", {
+    uri: params.uri,
+    name: params.name || "import.csv",
+    type: params.mimeType || "application/octet-stream",
+  } as unknown as Blob);
+  const { data } = await client.post<ColetaImportPreview>(
+    `/coletas/import/preview?base=${encodeURIComponent(params.base)}`,
+    form,
+    { headers: { "Content-Type": "multipart/form-data" } }
+  );
+  return data;
+}
+
+export async function confirmarImportColeta(params: {
+  base: string;
+  dataOperacao?: string | null;
+  linhas: ColetaImportLinha[];
+}): Promise<ColetaImportConfirmResult> {
+  const { data } = await client.post<ColetaImportConfirmResult>("/coletas/import/confirmar", {
+    base: params.base,
+    ...(params.dataOperacao ? { data_operacao: params.dataOperacao } : {}),
+    linhas: params.linhas,
+  });
+  return data;
+}
+
+export async function geocodeImportColeta(idSaidas: number[]): Promise<ColetaImportGeocodeResult> {
+  const { data } = await client.post<ColetaImportGeocodeResult>("/coletas/import/geocode", {
+    id_saidas: idSaidas,
+  });
+  return data;
+}
+
 export async function lancarAvulsoColeta(params: {
   base: string;
   identificacao?: string | null;

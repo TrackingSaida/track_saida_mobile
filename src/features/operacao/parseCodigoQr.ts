@@ -236,4 +236,16 @@ export function parseCodigoQrRaw(rawInput: string): ParseCodigoQrResult {
   };
 }
 
+/** True quando o payload é JSON completo da etiqueta ML (sender_id / hash_code). */
+export function isMlQrCompleto(qrRaw?: string | null): boolean {
+  const raw = String(qrRaw || "").trim();
+  if (!raw.startsWith("{")) return false;
+  return (
+    raw.includes("sender_id") ||
+    raw.includes("SENDER_ID") ||
+    raw.includes("hash_code") ||
+    raw.includes("HASH_CODE")
+  );
+}
+
 export { toAsciiDigits, isCodigoShopee };

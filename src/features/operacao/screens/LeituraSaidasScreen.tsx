@@ -55,7 +55,7 @@ import {
   recuperarSessaoAbertaStaff,
   type ConfirmarLeituraResult,
 } from "../conferenciaApi";
-import { classifyCodigoParaOperacao, inferServicoSaida } from "../parseCodigoQr";
+import { classifyCodigoParaOperacao, inferServicoSaida, isMlQrCompleto } from "../parseCodigoQr";
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
 import AvulsoSelecionarModal from "../components/AvulsoSelecionarModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
@@ -171,6 +171,8 @@ interface FeedbackVisual {
 
 const SCAN_DEBOUNCE_MS = 1500;
 const recentCodes = new Map<string, number>();
+/** QR completo do ML já enviado para upgrade — evita loop com etiqueta parada na câmera. */
+const qrUpgradeEnviado = new Set<string>();
 const DUPLICATE_ALERT_THROTTLE_MS = 2800;
 const duplicateAlertAt = new Map<string, number>();
 
@@ -1623,21 +1625,25 @@ export default function LeituraSaidasScreen() {
       const c = cls.codigo;
       if (!c) return;
       const codeKey = String(c).trim().toUpperCase();
+      const qrCompletoMl = isMlQrCompleto(cls.qr_payload_raw);
 
-      if (codigosLidosSessaoMotoboy.has(codeKey)) {
-        if (shouldNotifyDuplicate(`sess:${motoboyId}:${codeKey}`)) {
-          playSound("warn");
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          pushFeedback("duplicado", "Já registrado para este motoboy nesta sessão.", codeKey);
-        }
-        return;
-      }
-
-      if (isRecentlyScanned(rawStr) || isRecentlyScanned(c)) {
+      // Sempre debounce do texto bruto (evita loop com QR parado no frame).
+      if (isRecentlyScanned(rawStr)) return;
+      if (!qrCompletoMl && isRecentlyScanned(c)) {
         if (shouldNotifyDuplicate(`frame:${motoboyId}:${codeKey}`)) {
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
           pushFeedback("duplicado", "Código já está em processamento.", codeKey);
+        }
+        return;
+      }
+      if (qrCompletoMl && qrUpgradeEnviado.has(codeKey)) return;
+
+      if (!qrCompletoMl && codigosLidosSessaoMotoboy.has(codeKey)) {
+        if (shouldNotifyDuplicate(`sess:${motoboyId}:${codeKey}`)) {
+          playSound("warn");
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+          pushFeedback("duplicado", "Já registrado para este motoboy nesta sessão.", codeKey);
         }
         return;
       }
@@ -1649,13 +1655,14 @@ export default function LeituraSaidasScreen() {
       const jaLidoPorEsteMotoboy = leituras.some(
         (l) => l.motoboyId === motoboyId && l.codigo === c && l.status !== "erro"
       );
-      if (jaLidoPorEsteMotoboy) {
+      if (!qrCompletoMl && jaLidoPorEsteMotoboy) {
         scanLocked.current = false;
         playSound("warn");
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
         pushFeedback("duplicado", "Já registrado para este motoboy nesta sessão.", c);
         return;
       }
+      const soUpgradeQr = qrCompletoMl && jaLidoPorEsteMotoboy;
 
       if (origem === "manual") {
         setCodigoInput("");
@@ -1671,6 +1678,7 @@ export default function LeituraSaidasScreen() {
           qr_payload_raw: cls.qr_payload_raw,
           origem: origem === "leitor" ? "manual" : origem,
         });
+        if (qrCompletoMl) qrUpgradeEnviado.add(codeKey);
         if (res.sessao_id != null) {
           const idSessao = Number(res.sessao_id);
           const versaoSessao = res.sessao_versao ?? null;
@@ -1716,8 +1724,9 @@ export default function LeituraSaidasScreen() {
           const store = useStaffScanSessionStore.getState();
           store.setSessaoId(idSessao, versaoSessao);
           store.clearConfirmada();
-        } else {
+        } else if (!soUpgradeQr && !res.qr_atualizado) {
           // Legado: só otimismo com baseline; senão recupera do servidor.
+          // Upgrade de QR não soma de novo no total do dia.
           if (totaisDiaMotoboy.carregado) {
             const bucket = classifyServicoBucket(
               (res.servico != null && String(res.servico).trim() !== ""
@@ -1778,7 +1787,9 @@ export default function LeituraSaidasScreen() {
           id_saida: idSaidaNum > 0 ? idSaidaNum : undefined,
         };
 
-        setLeituras((prev) => [...prev, item]);
+        if (!soUpgradeQr && !res.qr_atualizado) {
+          setLeituras((prev) => [...prev, item]);
+        }
         const codigoFeedback = codigoExibicaoOpt || c;
         if (item.status === "nao_coletado") {
           playSound("warn");
