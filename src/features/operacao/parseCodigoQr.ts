@@ -1,6 +1,7 @@
 /**
- * Normalização de payload de QR/código (ML JSON, external_order_id, Shopee BR, etc.)
- * alinhada à leitura de coleta — reutilizada em consulta e leitura de saídas (operador/admin).
+ * Normalização de payload de QR/código alinhada a `codigo_normalizer.normalize_codigo`.
+ * Só Shopee, Mercado Livre/Flex, AVULSO-*, RTE e telefone BR entram na fila.
+ * LM, MGL, TBA e o restante são rejeitados no aparelho, mesmo offline.
  */
 
 export type ParseCodigoQrResult = {
@@ -35,6 +36,144 @@ function isCodigoShopee(codigo: string): boolean {
   return /^BR(\d{13}|\d{12}[A-Z])$/.test(c);
 }
 
+/** Prefixos que o servidor não trata como Shopee/Flex. Não dobrar os dígitos em BR. */
+const PREFIXO_REJEITADO = /^(LM|MGL|TBA|TBC|TBM)/;
+
+const DDD_VALIDOS = new Set([
+  11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38, 41, 42, 43,
+  44, 45, 46, 47, 48, 49, 51, 53, 54, 55, 61, 62, 63, 64, 65, 66, 67, 68, 69, 71, 73, 74, 75, 77,
+  79, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+]);
+
+type CodigoReconhecido = {
+  codigo: string;
+  servico: "Shopee" | "Mercado Livre" | "Avulso";
+  qr_payload_raw?: string;
+};
+
+function normalizeShopeeCodigo(raw: string, allDigits: string): string | null {
+  const text = toAsciiDigits(raw).toUpperCase().trim();
+  if (isCodigoShopee(text)) return text;
+  // Aceita BR embutido. Não inventa BR a partir de LM/LOG sem o prefixo.
+  const sh = text.match(/(BR(?:\d{13}|\d{12}[A-Z]))/i);
+  if (sh) return sh[1].toUpperCase();
+  // Só inventa BR quando o texto inteiro é numérico. Não raspar LM/LOG/Magalu.
+  if (/^\d+$/.test(text)) {
+    const digits = String(allDigits || text).replace(/\D+/g, "");
+    if ((digits.length === 12 || digits.length === 13) && /^\d+$/.test(digits)) {
+      const candidate = `BR${digits}`;
+      if (isCodigoShopee(candidate)) return candidate;
+    }
+  }
+  if (/^\d{12}[A-Z]$/.test(text)) {
+    const candidate = `BR${text}`;
+    if (isCodigoShopee(candidate)) return candidate;
+  }
+  return null;
+}
+
+function telefoneBrasil(allDigits: string): string | null {
+  let digits = String(allDigits || "").replace(/\D+/g, "");
+  if (!digits) return null;
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith("55")) {
+    digits = digits.slice(2);
+  }
+  if (digits.length !== 10 && digits.length !== 11) return null;
+  const ddd = Number(digits.slice(0, 2));
+  if (!DDD_VALIDOS.has(ddd)) return null;
+  if (digits.length === 11) {
+    if (digits[2] !== "9") return null;
+  } else if (digits[2] === "9") {
+    return null;
+  }
+  return digits;
+}
+
+/** Classifica um código já isolado (sem JSON). LM/MGL/TBA não viram Shopee. */
+function recognizeText(text: string, allDigits?: string): CodigoReconhecido | null {
+  const raw = toAsciiDigits(text).toUpperCase().trim();
+  if (!raw) return null;
+  if (PREFIXO_REJEITADO.test(raw)) return null;
+  const digits = allDigits ?? raw.replace(/\D+/g, "");
+  const shopee = normalizeShopeeCodigo(raw, digits);
+  if (shopee) return { codigo: shopee, servico: "Shopee" };
+  // ML e telefone: só texto sem letras (não raspar LOG/ABC).
+  const semLetras = !/[A-Z]/.test(raw);
+  if (semLetras) {
+    const ml = digits.match(/4[5-9]\d{9,}/);
+    if (ml) return { codigo: ml[0].slice(0, 11), servico: "Mercado Livre" };
+  }
+  if (/^AVULSO(-[A-Z0-9-]+)?$/.test(raw)) return { codigo: raw, servico: "Avulso" };
+  if (/^RTE[0-9]{11,}$/.test(raw)) return { codigo: raw, servico: "Avulso" };
+  if (semLetras) {
+    const phone = telefoneBrasil(digits);
+    if (phone) return { codigo: phone, servico: "Avulso" };
+  }
+  return null;
+}
+
+function recognizeOperacaoCodigo(rawInputStr: string): CodigoReconhecido | null {
+  const trimmed = String(rawInputStr || "").trim();
+  if (!trimmed) return null;
+  if (/^(https?|exp|expo|data):/i.test(trimmed)) return null;
+
+  try {
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      const obj = JSON.parse(trimmed) as {
+        id?: string | number;
+        sender_id?: unknown;
+        SENDER_ID?: unknown;
+        hash_code?: unknown;
+        HASH_CODE?: unknown;
+        external_order_id?: string;
+        EXTERNAL_ORDER_ID?: string;
+      };
+      const idVal = obj.id;
+      const idStr =
+        typeof idVal === "string" || typeof idVal === "number" ? String(idVal).trim() : "";
+      const hasMarkers =
+        obj.sender_id != null ||
+        obj.SENDER_ID != null ||
+        obj.hash_code != null ||
+        obj.HASH_CODE != null;
+      if (idStr && hasMarkers) {
+        const mlId = idStr.replace(/\D+/g, "").match(/4[5-9]\d{9,}/);
+        return {
+          codigo: mlId ? mlId[0].slice(0, 11) : idStr,
+          servico: "Mercado Livre",
+          qr_payload_raw: trimmed,
+        };
+      }
+      const eoid = obj.external_order_id || obj.EXTERNAL_ORDER_ID;
+      if (typeof eoid === "string" && eoid.trim()) return recognizeText(eoid);
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const raw = toAsciiDigits(trimmed).toUpperCase().trim();
+  const allDigits = raw.replace(/\D+/g, "");
+
+  const extMatch = raw.match(/external_order_id["']?\s*[:=]\s*["']?([\w-]+)/i);
+  if (extMatch) return recognizeText(extMatch[1]);
+
+  // Grouper Magalu: só passa se os dígitos já forem Mercado Livre. Não vira telefone.
+  const grouper = raw.match(/EXTERNAL_GROUPER_CODE\^Ç\^(\d+)\^/);
+  if (grouper) {
+    const ml = grouper[1].match(/4[5-9]\d{9,}/);
+    if (!ml) return null;
+    return { codigo: ml[0].slice(0, 11), servico: "Mercado Livre", qr_payload_raw: trimmed };
+  }
+
+  if (/^\d{44}$/.test(allDigits)) return null;
+
+  const known = recognizeText(raw, allDigits);
+  if (known?.servico === "Mercado Livre") {
+    return { ...known, qr_payload_raw: trimmed };
+  }
+  return known;
+}
+
 /** Igual ao painel web (`classifyCodigo`): só aceita padrões de envio conhecidos; rejeita fallback e lixo (URLs, NF-e). */
 export type ClassifyCodigoOperacaoResult =
   | { ok: true; codigo: string; servico: string; qr_payload_raw?: string }
@@ -55,33 +194,19 @@ export function classifyCodigoParaOperacao(rawInput: string): ClassifyCodigoOper
     return { ok: false, motivo: "Link ou QR de sistema não é código de envio." };
   }
 
-  const p = parseCodigoQrRaw(rawInputStr);
-  if (p.fonte === "fallback") {
+  const known = recognizeOperacaoCodigo(rawInputStr);
+  if (!known?.codigo) {
     return {
       ok: false,
       motivo: "Código não reconhecido. Use etiqueta Shopee, Mercado Livre, envio próprio (RTE) ou avulso válido.",
     };
   }
 
-  const codigo = p.codigo.trim();
-  if (!codigo) {
-    return { ok: false, motivo: "Código vazio após leitura." };
-  }
-
-  let servico: string;
-  if (p.qr_payload_raw) {
-    servico = "Mercado Livre";
-  } else if (isCodigoShopee(codigo)) {
-    servico = "Shopee";
-  } else {
-    servico = inferServicoSaida(codigo);
-  }
-
   return {
     ok: true,
-    codigo,
-    servico,
-    ...(p.qr_payload_raw ? { qr_payload_raw: p.qr_payload_raw } : {}),
+    codigo: known.codigo,
+    servico: known.servico,
+    ...(known.qr_payload_raw ? { qr_payload_raw: known.qr_payload_raw } : {}),
   };
 }
 
@@ -101,103 +226,14 @@ export function parseCodigoQrRaw(rawInput: string): ParseCodigoQrResult {
   const rawInputStr = String(rawInput || "").trim();
   if (!rawInputStr) return { codigo: "", fonte: "fallback" };
 
-  try {
-    if (rawInputStr.startsWith("{") && rawInputStr.trim().endsWith("}")) {
-      const obj = JSON.parse(rawInputStr) as {
-        id?: string | number;
-        sender_id?: unknown;
-        SENDER_ID?: unknown;
-        hash_code?: unknown;
-        HASH_CODE?: unknown;
-      };
-      const idVal = obj.id;
-      const idStr =
-        typeof idVal === "string" || typeof idVal === "number" ? String(idVal).trim() : "";
-      if (
-        idStr &&
-        (obj.sender_id != null ||
-          obj.SENDER_ID != null ||
-          obj.hash_code != null ||
-          obj.HASH_CODE != null)
-      ) {
-        return { codigo: idStr, qr_payload_raw: rawInputStr, fonte: "estruturado" };
-      }
-    }
-  } catch {
-    /* ignore */
-  }
+  const known = recognizeOperacaoCodigo(rawInputStr);
+  if (!known) return { codigo: rawInputStr, fonte: "fallback" };
 
-  const raw = toAsciiDigits(rawInputStr).toUpperCase().trim();
-  const allDigits = raw.replace(/\D+/g, "");
-
-  try {
-    if (raw.startsWith("{") && raw.endsWith("}")) {
-      const obj = JSON.parse(raw) as { external_order_id?: string };
-      if (typeof obj.external_order_id === "string") {
-        const codigo = obj.external_order_id.toUpperCase().trim();
-        return { codigo, fonte: "estruturado" };
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-
-  const extMatch = raw.match(/external_order_id["']?\s*[:=]\s*["']?([\w-]+)/i);
-  if (extMatch) {
-    return { codigo: extMatch[1].toUpperCase(), fonte: "estruturado" };
-  }
-
-  const magaluMatch = raw.match(/external_grouper_code\^Ç\^(\d{10,})\^/i);
-  if (magaluMatch) {
-    return { codigo: magaluMatch[1], fonte: "estruturado" };
-  }
-
-  if (/^LM[\w\d-]+$/i.test(raw)) {
-    return { codigo: raw, fonte: "estruturado" };
-  }
-
-  if (/^AVULSO(-[A-Z0-9-]+)?$/i.test(raw)) {
-    return { codigo: raw, fonte: "estruturado" };
-  }
-
-  // Envio próprio ROTEVO (ex.: RTE25082600001) — tratado como Avulso na operação.
-  if (/^RTE[0-9]{11,}$/i.test(raw)) {
-    return { codigo: raw.toUpperCase(), fonte: "estruturado" };
-  }
-
-  const sh = raw.match(/(?:^|[^A-Z0-9])(BR(?:\d{13}|\d{12}[A-Z]))(?=$|[^A-Z0-9])/i);
-  if (sh) {
-    return { codigo: sh[1].toUpperCase(), fonte: "estruturado" };
-  }
-
-  const mlRun = allDigits.match(/4[5-9]\d{9,}/);
-  if (mlRun) {
-    return {
-      codigo: mlRun[0].slice(0, 11),
-      qr_payload_raw: rawInputStr,
-      fonte: "estruturado",
-    };
-  }
-
-  if (/^\d{8}$/.test(allDigits)) {
-    return { codigo: allDigits, fonte: "estruturado" };
-  }
-
-  if (/^\d{7}$/.test(allDigits)) {
-    return { codigo: allDigits, fonte: "estruturado" };
-  }
-
-  if (/^CP\d{3,}/.test(raw) || /^TIME\d{6}$/i.test(raw)) {
-    return { codigo: raw, fonte: "estruturado" };
-  }
-
-  const phone = raw.match(/0?(\d{2})[-\s]?(\d{4,5})[-\s]?(\d{4})/);
-  if (phone) {
-    const cod = `${phone[1]}${phone[2]}${phone[3]}`;
-    return { codigo: cod, fonte: "estruturado" };
-  }
-
-  return { codigo: rawInputStr, fonte: "fallback" };
+  return {
+    codigo: known.codigo,
+    fonte: "estruturado",
+    ...(known.qr_payload_raw ? { qr_payload_raw: known.qr_payload_raw } : {}),
+  };
 }
 
 export { toAsciiDigits, isCodigoShopee };
