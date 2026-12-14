@@ -427,7 +427,7 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
       throw new Error("Leitura de coleta sem código.");
     }
     try {
-      await enviarColetaUnica({
+      const lote = await enviarColetaUnica({
         base: baseNome,
         item: {
           codigo: current.item.codigo,
@@ -440,13 +440,39 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
         dataOperacao: current.dataOperacao,
         clientActionId: current.clientActionId,
       });
-      const prevOk =
-        useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
-        emptyBaseLocalState();
-      await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
-        pendentesLeitura: Math.max(0, (prevOk.pendentesLeitura || 0) - 1),
-        idExecucao: idExecucao || prevOk.idExecucao,
-      });
+      const inseridos = Number(lote?.resumo?.inseridos) || 0;
+      const saidasCriadas = Array.isArray(lote?.saidas_criadas) ? lote.saidas_criadas.length : 0;
+      // QR-only / sem volume: API responde 200 com inseridos=0 e não agrega quantidade.
+      if (inseridos === 0 && saidasCriadas === 0) {
+        const servico = String(current.item.servico || "Avulso");
+        const codigoZero = String(current.item.codigo);
+        await rollbackColetaLeituraTotais({ baseId, servico });
+        const transferStore = useColetaTransferPendingStore.getState();
+        transferStore.bumpTotaisEpoch(baseId);
+        transferStore.notifyLeituraDescartada(baseId, codigoZero);
+        transferStore.setFeedback({
+          baseId,
+          tipo: "ja_coletado",
+          mensagem:
+            "Pacote não entrou no servidor (já coletado ou só atualizou o QR). Totais atualizados.",
+          codigo: codigoZero,
+        });
+        auditSync("sync_coleta_sem_volume", current, "coleta_lote_inseridos_0");
+        const prevZero =
+          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
+          emptyBaseLocalState();
+        await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+          idExecucao: idExecucao || prevZero.idExecucao,
+        });
+      } else {
+        const prevOk =
+          useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId] ||
+          emptyBaseLocalState();
+        await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+          pendentesLeitura: Math.max(0, (prevOk.pendentesLeitura || 0) - 1),
+          idExecucao: idExecucao || prevOk.idExecucao,
+        });
+      }
     } catch (e) {
       if (isColetaLoteEmAndamentoError(e)) {
         // Outro request ainda processando o mesmo action id — retenta depois.
@@ -487,11 +513,13 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
         return;
       }
 
+      const codigoJa = String(dup?.codigo || current.item.codigo);
+      transferStore.notifyLeituraDescartada(baseId, codigoJa);
       transferStore.setFeedback({
         baseId,
         tipo: "ja_coletado",
         mensagem: "Código já coletado nesta base. Totais atualizados.",
-        codigo: String(dup?.codigo || current.item.codigo),
+        codigo: codigoJa,
       });
       auditSync("sync_mark_already_finalized", current, "coleta_ja_coletado");
       const prev =
@@ -1012,6 +1040,7 @@ async function drainPendingOutboxOnce(): Promise<void> {
       ]);
     } catch (e) {
       let msg = errorMessage(e);
+      let finalizarSemVolumeLocal = false;
       if (
         action.kind === "coleta_finalizar" &&
         /registre|ao menos um pacote|sem pacote|participante/i.test(msg)
@@ -1029,6 +1058,11 @@ async function drainPendingOutboxOnce(): Promise<void> {
         if (localTotal > 0 || volumeIssue) {
           msg =
             "Os pacotes desta base ainda não chegaram ao servidor. Sincronize (ou toque em Tentar de novo) e finalize de novo.";
+        } else {
+          // Sem fila de volume e snapshot zerado: leitura saiu sem agregar (já coletado / só QR).
+          finalizarSemVolumeLocal = true;
+          msg =
+            "O pacote bipado não entrou no servidor (já coletado ou só atualizou o QR). Descarte este finalizar ou bipe um pacote válido e finalize de novo.";
         }
       }
       // Finalizar enfileirado cedo: volume ainda na fila — reagenda sem gastar attempt.
@@ -1038,7 +1072,8 @@ async function drainPendingOutboxOnce(): Promise<void> {
       // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
       const latest = (await loadActionSnapshot(action.actionId)) ?? action;
       const camposFaltando = isCamposObrigatoriosFaltando(e) || isCamposObrigatoriosFaltando(msg);
-      const permanent = isPermanentSyncError(e) && !camposFaltando;
+      const permanent =
+        (isPermanentSyncError(e) || finalizarSemVolumeLocal) && !camposFaltando;
       const attempts =
         finalizarAguardandoVolume || camposFaltando
           ? latest.attempts

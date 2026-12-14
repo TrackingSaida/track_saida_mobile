@@ -1359,11 +1359,15 @@ export default function LeituraColetasScreen() {
             const avulso = Math.max(0, (Number(atual.avulso) || 0) + dAvulso);
             return { shopee, mercado_livre, avulso, total: shopee + mercado_livre + avulso };
           };
-          // Rollback/descarte: ajusta sessão e dia pela mesma delta do outbox.
+          // Rollback/descarte (já coletado, QR-only, descarte): sessão + Resumo acompanham o snapshot.
           setTotaisSessao(aplicarDelta);
           setTotaisColeta(aplicarDelta);
         }
       } else {
+        // Sem espelho: sobe o dia se o snapshot tiver mais; se zerou no sync, zera a sessão.
+        if ((Number(normalizado.total) || 0) <= 0) {
+          setTotaisSessao(TOTAIS_VAZIOS);
+        }
         setTotaisColeta((atual) => maxTotaisColeta(atual, normalizado));
       }
     }
