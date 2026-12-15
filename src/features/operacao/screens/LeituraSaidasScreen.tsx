@@ -1433,21 +1433,46 @@ export default function LeituraSaidasScreen() {
     }
     setConfirmandoLeitura(true);
     try {
-      const sessaoAtual = fluxoSessaoAtivo ? await recuperarSessaoDoServidor(motoboyId) : null;
-      if (fluxoSessaoAtivo && (sessaoAtual?.id == null || sessaoAtual.total <= 0)) {
-        pushFeedback(
-          "info",
-          sessaoAtual
-            ? "Não há leitura em aberto para finalizar."
-            : "Não foi possível ler a sessão no servidor."
-        );
-        return;
+      // Staff (roles 0–2) grava SAIU_PARA_ENTREGA sem abrir sessão. Com a flag
+      // ligada o GET pode responder 200 sem sessao_id — isso não é falha de rede.
+      let sessaoId: number | null = null;
+      let sessaoVersao: number | null = null;
+      let usarCaminhoSessao = false;
+
+      if (fluxoSessaoAtivo) {
+        try {
+          const sessao = await recuperarSessaoAbertaStaff(motoboyId);
+          const aplicada = aplicarSessaoServidor(sessao);
+          if (aplicada?.id != null && aplicada.total > 0) {
+            sessaoId = aplicada.id;
+            sessaoVersao = aplicada.versao;
+            usarCaminhoSessao = true;
+          } else if (totalValidas <= 0) {
+            pushFeedback("info", "Não há leitura em aberto para finalizar.");
+            return;
+          }
+          // GET 200 sem sessão + bipes locais: conferência do dia (qtd).
+        } catch (errSessao) {
+          // Só caminho qtd quando o GET ok vem sem sessão. Erro de rede/HTTP: para.
+          const code = codigoErroAxios(errSessao);
+          if (code === "ATUALIZACAO_OBRIGATORIA" || code === "CLIENTE_INCOMPATIVEL") {
+            pushFeedback("info", "Atualize o aplicativo antes de finalizar a leitura.");
+            return;
+          }
+          if (semRespostaDeRede(errSessao)) {
+            pushFeedback("erro", "Sem conexão para finalizar a leitura.");
+            return;
+          }
+          pushFeedback("erro", "Não foi possível ler a sessão no servidor.");
+          return;
+        }
       }
+
       const res = await confirmarLeituraStaff({
         motoboyId,
         dataRef: dataRefHojeLocal(),
-        ...(fluxoSessaoAtivo
-          ? { sessaoId: sessaoAtual?.id, versao: sessaoAtual?.versao }
+        ...(usarCaminhoSessao
+          ? { sessaoId: sessaoId ?? undefined, versao: sessaoVersao }
           : { qtd: totalValidas }),
       });
       useStaffScanSessionStore.getState().archivarAposConfirmar();
@@ -1510,6 +1535,7 @@ export default function LeituraSaidasScreen() {
     leiturasDoMotoboy,
     conferenciaHabilitada,
     fluxoSessaoAtivo,
+    aplicarSessaoServidor,
     recuperarSessaoDoServidor,
     pushFeedback,
     aplicarResumoConfirmado,
