@@ -4464,6 +4464,43 @@ export default function LeituraColetasScreen() {
             setGruposExpandidos((prev) => ({ ...prev, [statusNorm]: true }));
             if (totais) setTotaisColeta(totais);
           }
+          const gravados = Array.isArray(result?.itens_gravados) ? result.itens_gravados : [];
+          if (gravados.length) {
+            const mapServico = (raw: string): ServicoColeta => {
+              const s = String(raw || "").toLowerCase();
+              if (s.includes("shopee")) return "Shopee";
+              if (s.includes("mercado") || s.includes("flex") || s === "ml") return "Mercado Livre";
+              return "Avulso";
+            };
+            const ultimo = gravados[gravados.length - 1];
+            setUltimaLeitura({
+              codigo: String(ultimo.codigo || "").trim(),
+              servico: mapServico(String(ultimo.servico || "")),
+              status: "enviado",
+            });
+            setCodigosSessao((prev) => {
+              const next = new Set(prev);
+              const novos = gravados.filter((it) => {
+                const cod = String(it.codigo || "").trim();
+                return Boolean(cod) && !next.has(cod);
+              });
+              for (const it of novos) next.add(String(it.codigo || "").trim());
+              if (novos.length) {
+                setTotaisSessao((prevTotais) => {
+                  const nextTotais = { ...prevTotais };
+                  for (const it of novos) {
+                    const servico = mapServico(String(it.servico || ""));
+                    if (servico === "Shopee") nextTotais.shopee += 1;
+                    else if (servico === "Mercado Livre") nextTotais.mercado_livre += 1;
+                    else nextTotais.avulso += 1;
+                    nextTotais.total += 1;
+                  }
+                  return nextTotais;
+                });
+              }
+              return next;
+            });
+          }
           if (baseId) void carregarResumoBase(baseId);
           void carregarSituacao();
         }}

@@ -148,6 +148,12 @@ export type ColetaImportPreview = {
   linhas: ColetaImportLinha[];
 };
 
+export type ColetaImportItemGravado = {
+  id_saida: number;
+  codigo: string;
+  servico: string;
+};
+
 export type ColetaImportConfirmResult = {
   inseridos: number;
   adotados: number;
@@ -160,6 +166,8 @@ export type ColetaImportConfirmResult = {
   id_execucao?: number | null;
   id_coleta?: number;
   id_saidas: number[];
+  /** Pacotes inseridos/adotados para listar e permitir remoção na sessão. */
+  itens_gravados?: ColetaImportItemGravado[];
   geocode_pendentes: number[];
 };
 

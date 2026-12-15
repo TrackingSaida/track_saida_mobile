@@ -2,6 +2,7 @@ import React, { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -13,6 +14,7 @@ import {
 import * as DocumentPicker from "expo-document-picker";
 import { useThemeColors } from "../../../theme/colors";
 import { formatApiError } from "../../../utils/formatApiError";
+import { servicoCanalLogo } from "../../entregas/utils/servicoCanalLogo";
 import {
   confirmarImportColeta,
   geocodeImportColeta,
@@ -20,6 +22,9 @@ import {
   type ColetaImportConfirmResult,
   type ColetaImportPreview,
 } from "../coletasApi";
+
+const LOGO_SHOPEE = servicoCanalLogo("Shopee");
+const LOGO_FLEX = servicoCanalLogo("Flex");
 
 type Props = {
   visible: boolean;
@@ -284,14 +289,21 @@ export default function ColetaImportModal({
       marginTop: 4,
       marginBottom: 8,
     },
-    badgeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
-    badge: {
-      backgroundColor: colors.background,
-      borderRadius: 999,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+    cardsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 },
+    previewCard: {
+      width: "47%",
+      flexGrow: 1,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 12,
+      minHeight: 72,
+      justifyContent: "space-between",
     },
-    badgeText: { color: colors.text, fontSize: 12, fontWeight: "600" },
+    previewCardLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    previewCardLogo: { width: 56, height: 18 },
+    previewCardLabel: { fontSize: 12, fontWeight: "700" },
+    previewCardValue: { fontSize: 22, fontWeight: "800", marginTop: 6 },
+    metaCard: { minHeight: 56 },
     row: {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
@@ -350,24 +362,66 @@ export default function ColetaImportModal({
 
           {step === "preview" && preview ? (
             <View style={{ flexShrink: 1 }}>
-              <View style={styles.badgeRow}>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>Total {preview.total_importar}</Text>
+              <View style={styles.cardsRow}>
+                <View style={[styles.previewCard, { backgroundColor: "#ee4d2d" }]}>
+                  <View style={styles.previewCardLabelRow}>
+                    {LOGO_SHOPEE ? (
+                      <Image source={LOGO_SHOPEE} style={styles.previewCardLogo} resizeMode="contain" />
+                    ) : null}
+                    <Text style={[styles.previewCardLabel, { color: "#fff" }]}>Shopee</Text>
+                  </View>
+                  <Text style={[styles.previewCardValue, { color: "#fff" }]}>
+                    {preview.total_shopee}
+                  </Text>
                 </View>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>Flex {preview.total_flex}</Text>
+                <View style={[styles.previewCard, { backgroundColor: "#ffe600" }]}>
+                  <View style={styles.previewCardLabelRow}>
+                    {LOGO_FLEX ? (
+                      <Image source={LOGO_FLEX} style={styles.previewCardLogo} resizeMode="contain" />
+                    ) : null}
+                    <Text style={[styles.previewCardLabel, { color: "#2d3277" }]}>Flex</Text>
+                  </View>
+                  <Text style={[styles.previewCardValue, { color: "#2d3277" }]}>
+                    {preview.total_flex}
+                  </Text>
                 </View>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>Shopee {preview.total_shopee}</Text>
+                <View style={[styles.previewCard, { backgroundColor: "#6c757d" }]}>
+                  <Text style={[styles.previewCardLabel, { color: "#fff" }]}>Avulso</Text>
+                  <Text style={[styles.previewCardValue, { color: "#fff" }]}>
+                    {preview.total_avulso}
+                  </Text>
                 </View>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>Avulso {preview.total_avulso}</Text>
+                <View style={[styles.previewCard, { backgroundColor: "#2d3277" }]}>
+                  <Text style={[styles.previewCardLabel, { color: "#fff" }]}>Total</Text>
+                  <Text style={[styles.previewCardValue, { color: "#fff" }]}>
+                    {preview.total_importar}
+                  </Text>
                 </View>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>Já existiam {preview.total_pular}</Text>
+                <View
+                  style={[
+                    styles.previewCard,
+                    styles.metaCard,
+                    { backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.previewCardLabel, { color: colors.textSecondary }]}>
+                    Já existiam
+                  </Text>
+                  <Text style={[styles.previewCardValue, { color: colors.text, fontSize: 18 }]}>
+                    {preview.total_pular}
+                  </Text>
                 </View>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>Erros {preview.total_erro}</Text>
+                <View
+                  style={[
+                    styles.previewCard,
+                    styles.metaCard,
+                    { backgroundColor: "rgba(220,53,69,0.12)" },
+                  ]}
+                >
+                  <Text style={[styles.previewCardLabel, { color: "#dc3545" }]}>Erros</Text>
+                  <Text style={[styles.previewCardValue, { color: "#dc3545", fontSize: 18 }]}>
+                    {preview.total_erro}
+                  </Text>
                 </View>
               </View>
               <Text style={styles.sub}>
