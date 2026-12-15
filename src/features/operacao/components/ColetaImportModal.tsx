@@ -1,11 +1,11 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Image,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -20,11 +20,13 @@ import {
   geocodeImportColeta,
   previewImportColeta,
   type ColetaImportConfirmResult,
+  type ColetaImportLinha,
   type ColetaImportPreview,
 } from "../coletasApi";
 
 const LOGO_SHOPEE = servicoCanalLogo("Shopee");
 const LOGO_FLEX = servicoCanalLogo("Flex");
+const PREVIEW_SAMPLE_LIMIT = 80;
 
 type Props = {
   visible: boolean;
@@ -252,6 +254,13 @@ export default function ColetaImportModal({
     return a || "—";
   };
 
+  const previewLinhas = preview?.linhas || [];
+  const previewAmostra = useMemo(
+    () => previewLinhas.slice(0, PREVIEW_SAMPLE_LIMIT),
+    [previewLinhas]
+  );
+  const previewResto = Math.max(0, previewLinhas.length - previewAmostra.length);
+
   const styles = StyleSheet.create({
     backdrop: {
       flex: 1,
@@ -266,6 +275,9 @@ export default function ColetaImportModal({
       paddingHorizontal: 16,
       paddingTop: 16,
       paddingBottom: 24,
+    },
+    sheetPreview: {
+      height: "88%",
     },
     title: { fontSize: 18, fontWeight: "700", color: colors.text, marginBottom: 4 },
     successTitle: { fontSize: 17, fontWeight: "700", color: colors.success, marginBottom: 8 },
@@ -289,21 +301,33 @@ export default function ColetaImportModal({
       marginTop: 4,
       marginBottom: 8,
     },
-    cardsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 },
-    previewCard: {
-      width: "47%",
-      flexGrow: 1,
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 12,
-      minHeight: 72,
+    previewBody: { flex: 1, minHeight: 0 },
+    channelRow: { flexDirection: "row", gap: 6, marginBottom: 8 },
+    channelCell: {
+      flex: 1,
+      borderRadius: 10,
+      paddingHorizontal: 6,
+      paddingVertical: 10,
+      minHeight: 64,
+      alignItems: "center",
       justifyContent: "space-between",
     },
-    previewCardLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-    previewCardLogo: { width: 56, height: 18 },
-    previewCardLabel: { fontSize: 12, fontWeight: "700" },
-    previewCardValue: { fontSize: 22, fontWeight: "800", marginTop: 6 },
-    metaCard: { minHeight: 56 },
+    channelLogo: { width: 72, height: 22 },
+    channelLabel: { fontSize: 11, fontWeight: "700" },
+    channelValue: { fontSize: 20, fontWeight: "800", marginTop: 4 },
+    metaLine: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      lineHeight: 18,
+      marginBottom: 10,
+    },
+    listTitle: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: "700",
+      marginBottom: 4,
+    },
+    previewList: { flex: 1, minHeight: 0 },
     row: {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
@@ -311,6 +335,8 @@ export default function ColetaImportModal({
     },
     rowCode: { fontFamily: "monospace", color: colors.text, fontSize: 13 },
     rowMeta: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
+    listFooter: { color: colors.textSecondary, fontSize: 12, paddingVertical: 10 },
+    actions: { paddingTop: 4 },
     btnPrimary: {
       backgroundColor: colors.primary,
       borderRadius: 12,
@@ -330,10 +356,28 @@ export default function ColetaImportModal({
     btnTextDark: { color: colors.text, fontWeight: "700" },
   });
 
+  const renderPreviewRow = useCallback(
+    ({ item }: { item: ColetaImportLinha }) => (
+      <View style={styles.row}>
+        <Text style={styles.rowCode}>
+          {(item.codigo_exibicao || item.pacote || "").toString().slice(0, 28)}
+        </Text>
+        <Text style={styles.rowMeta}>
+          {item.servico || "—"} · {labelAcao(item.acao)}
+          {item.motivo ? ` · ${item.motivo}` : ""}
+        </Text>
+      </View>
+    ),
+    [styles.row, styles.rowCode, styles.rowMeta]
+  );
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
       <Pressable style={styles.backdrop} onPress={handleClose}>
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+        <View
+          style={[styles.sheet, step === "preview" ? styles.sheetPreview : null]}
+          onStartShouldSetResponder={() => true}
+        >
           <Text style={styles.title}>Importar arquivo</Text>
           {step !== "result" ? <Text style={styles.sub}>Base: {baseNome}</Text> : null}
 
@@ -361,106 +405,88 @@ export default function ColetaImportModal({
           ) : null}
 
           {step === "preview" && preview ? (
-            <View style={{ flexShrink: 1 }}>
-              <View style={styles.cardsRow}>
-                <View style={[styles.previewCard, { backgroundColor: "#ee4d2d" }]}>
-                  <View style={styles.previewCardLabelRow}>
+            <View style={styles.previewBody}>
+              <View>
+                <View style={styles.channelRow}>
+                  <View style={[styles.channelCell, { backgroundColor: "#ee4d2d" }]}>
                     {LOGO_SHOPEE ? (
-                      <Image source={LOGO_SHOPEE} style={styles.previewCardLogo} resizeMode="contain" />
-                    ) : null}
-                    <Text style={[styles.previewCardLabel, { color: "#fff" }]}>Shopee</Text>
+                      <Image source={LOGO_SHOPEE} style={styles.channelLogo} resizeMode="contain" />
+                    ) : (
+                      <Text style={[styles.channelLabel, { color: "#fff" }]}>Shopee</Text>
+                    )}
+                    <Text style={[styles.channelValue, { color: "#fff" }]}>{preview.total_shopee}</Text>
                   </View>
-                  <Text style={[styles.previewCardValue, { color: "#fff" }]}>
-                    {preview.total_shopee}
-                  </Text>
-                </View>
-                <View style={[styles.previewCard, { backgroundColor: "#ffe600" }]}>
-                  <View style={styles.previewCardLabelRow}>
+                  <View style={[styles.channelCell, { backgroundColor: "#ffe600" }]}>
                     {LOGO_FLEX ? (
-                      <Image source={LOGO_FLEX} style={styles.previewCardLogo} resizeMode="contain" />
-                    ) : null}
-                    <Text style={[styles.previewCardLabel, { color: "#2d3277" }]}>Flex</Text>
+                      <Image source={LOGO_FLEX} style={styles.channelLogo} resizeMode="contain" />
+                    ) : (
+                      <Text style={[styles.channelLabel, { color: "#2d3277" }]}>Flex</Text>
+                    )}
+                    <Text style={[styles.channelValue, { color: "#2d3277" }]}>{preview.total_flex}</Text>
                   </View>
-                  <Text style={[styles.previewCardValue, { color: "#2d3277" }]}>
-                    {preview.total_flex}
-                  </Text>
+                  <View style={[styles.channelCell, { backgroundColor: "#6c757d" }]}>
+                    <Text style={[styles.channelLabel, { color: "#fff" }]}>Avulso</Text>
+                    <Text style={[styles.channelValue, { color: "#fff" }]}>{preview.total_avulso}</Text>
+                  </View>
+                  <View style={[styles.channelCell, { backgroundColor: "#2d3277" }]}>
+                    <Text style={[styles.channelLabel, { color: "#fff" }]}>Total</Text>
+                    <Text style={[styles.channelValue, { color: "#fff" }]}>
+                      {preview.total_importar}
+                    </Text>
+                  </View>
                 </View>
-                <View style={[styles.previewCard, { backgroundColor: "#6c757d" }]}>
-                  <Text style={[styles.previewCardLabel, { color: "#fff" }]}>Avulso</Text>
-                  <Text style={[styles.previewCardValue, { color: "#fff" }]}>
-                    {preview.total_avulso}
-                  </Text>
-                </View>
-                <View style={[styles.previewCard, { backgroundColor: "#2d3277" }]}>
-                  <Text style={[styles.previewCardLabel, { color: "#fff" }]}>Total</Text>
-                  <Text style={[styles.previewCardValue, { color: "#fff" }]}>
-                    {preview.total_importar}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.previewCard,
-                    styles.metaCard,
-                    { backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border },
-                  ]}
-                >
-                  <Text style={[styles.previewCardLabel, { color: colors.textSecondary }]}>
-                    Já existiam
-                  </Text>
-                  <Text style={[styles.previewCardValue, { color: colors.text, fontSize: 18 }]}>
-                    {preview.total_pular}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.previewCard,
-                    styles.metaCard,
-                    { backgroundColor: "rgba(220,53,69,0.12)" },
-                  ]}
-                >
-                  <Text style={[styles.previewCardLabel, { color: "#dc3545" }]}>Erros</Text>
-                  <Text style={[styles.previewCardValue, { color: "#dc3545", fontSize: 18 }]}>
-                    {preview.total_erro}
-                  </Text>
-                </View>
+                <Text style={styles.metaLine}>
+                  Já existiam {preview.total_pular} · Erros {preview.total_erro} · Endereços
+                  completos {preview.enderecos_completos} · incompletos{" "}
+                  {preview.enderecos_incompletos}
+                </Text>
+                <Text style={styles.listTitle}>
+                  A importar ({previewLinhas.length})
+                </Text>
               </View>
-              <Text style={styles.sub}>
-                Endereços completos {preview.enderecos_completos} · incompletos{" "}
-                {preview.enderecos_incompletos}
-              </Text>
-              <ScrollView style={{ maxHeight: 240 }}>
-                {(preview.linhas || []).slice(0, 40).map((l) => (
-                  <View key={`${l.linha}-${l.pacote}`} style={styles.row}>
-                    <Text style={styles.rowCode}>
-                      {(l.codigo_exibicao || l.pacote || "").toString().slice(0, 28)}
-                    </Text>
-                    <Text style={styles.rowMeta}>
-                      {l.servico || "—"} · {labelAcao(l.acao)}
-                      {l.motivo ? ` · ${l.motivo}` : ""}
-                    </Text>
-                  </View>
-                ))}
-              </ScrollView>
-              <TouchableOpacity
-                style={[
-                  styles.btnPrimary,
-                  busy || !(preview.total_importar > 0) ? { opacity: 0.5 } : null,
-                ]}
-                onPress={() => void confirmar()}
-                disabled={busy || !(preview.total_importar > 0)}
-              >
-                {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Confirmar</Text>}
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.btnSecondary}
-                onPress={() => {
-                  setStep("file");
-                  setPreview(null);
-                }}
-                disabled={busy}
-              >
-                <Text style={styles.btnTextDark}>Voltar</Text>
-              </TouchableOpacity>
+
+              <FlatList
+                style={styles.previewList}
+                data={previewAmostra}
+                keyExtractor={(item, index) =>
+                  `${item.linha ?? index}-${item.pacote ?? ""}-${index}`
+                }
+                renderItem={renderPreviewRow}
+                nestedScrollEnabled
+                keyboardShouldPersistTaps="handled"
+                ListFooterComponent={
+                  previewResto > 0 ? (
+                    <Text style={styles.listFooter}>… e mais {previewResto} linhas</Text>
+                  ) : null
+                }
+              />
+
+              <View style={styles.actions}>
+                <TouchableOpacity
+                  style={[
+                    styles.btnPrimary,
+                    busy || !(preview.total_importar > 0) ? { opacity: 0.5 } : null,
+                  ]}
+                  onPress={() => void confirmar()}
+                  disabled={busy || !(preview.total_importar > 0)}
+                >
+                  {busy ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={styles.btnText}>Confirmar</Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.btnSecondary}
+                  onPress={() => {
+                    setStep("file");
+                    setPreview(null);
+                  }}
+                  disabled={busy}
+                >
+                  <Text style={styles.btnTextDark}>Voltar</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           ) : null}
 
@@ -499,7 +525,7 @@ export default function ColetaImportModal({
               </TouchableOpacity>
             </View>
           ) : null}
-        </Pressable>
+        </View>
       </Pressable>
     </Modal>
   );
