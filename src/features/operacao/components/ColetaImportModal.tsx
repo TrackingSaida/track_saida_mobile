@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Modal,
   Pressable,
   StyleSheet,
@@ -14,7 +13,7 @@ import {
 import * as DocumentPicker from "expo-document-picker";
 import { useThemeColors } from "../../../theme/colors";
 import { formatApiError } from "../../../utils/formatApiError";
-import { servicoCanalLogo } from "../../entregas/utils/servicoCanalLogo";
+import { servicoTipo } from "../../entregas/utils/servico";
 import {
   confirmarImportColeta,
   geocodeImportColeta,
@@ -24,9 +23,45 @@ import {
   type ColetaImportPreview,
 } from "../coletasApi";
 
-const LOGO_SHOPEE = servicoCanalLogo("Shopee");
-const LOGO_FLEX = servicoCanalLogo("Flex");
 const PREVIEW_SAMPLE_LIMIT = 80;
+
+function isAcaoGravar(acao?: string | null): boolean {
+  const a = String(acao || "").toLowerCase();
+  return a === "importar" || a === "adotar";
+}
+
+/** Totais a gravar por canal a partir das linhas do preview (não só dos campos da API). */
+function totaisPreviewDasLinhas(linhas: ColetaImportLinha[]) {
+  let shopee = 0;
+  let flex = 0;
+  let avulso = 0;
+  let pular = 0;
+  let erro = 0;
+  for (const l of linhas) {
+    const acao = String(l.acao || "").toLowerCase();
+    if (acao === "pular") {
+      pular += 1;
+      continue;
+    }
+    if (acao === "erro") {
+      erro += 1;
+      continue;
+    }
+    if (!isAcaoGravar(acao)) continue;
+    const tipo = servicoTipo(l.servico);
+    if (tipo === "Shopee") shopee += 1;
+    else if (tipo === "Flex") flex += 1;
+    else avulso += 1;
+  }
+  return {
+    total_shopee: shopee,
+    total_flex: flex,
+    total_avulso: avulso,
+    total_importar: shopee + flex + avulso,
+    total_pular: pular,
+    total_erro: erro,
+  };
+}
 
 type Props = {
   visible: boolean;
@@ -260,6 +295,27 @@ export default function ColetaImportModal({
     [previewLinhas]
   );
   const previewResto = Math.max(0, previewLinhas.length - previewAmostra.length);
+  const previewTotais = useMemo(() => {
+    const fromLinhas = totaisPreviewDasLinhas(previewLinhas);
+    if (!preview || previewLinhas.length === 0) {
+      return {
+        total_shopee: Number(preview?.total_shopee || 0),
+        total_flex: Number(preview?.total_flex || 0),
+        total_avulso: Number(preview?.total_avulso || 0),
+        total_importar: Number(preview?.total_importar || 0),
+        total_pular: Number(preview?.total_pular || 0),
+        total_erro: Number(preview?.total_erro || 0),
+      };
+    }
+    return {
+      total_shopee: fromLinhas.total_shopee,
+      total_flex: fromLinhas.total_flex,
+      total_avulso: fromLinhas.total_avulso,
+      total_importar: fromLinhas.total_importar,
+      total_pular: fromLinhas.total_pular || Number(preview.total_pular || 0),
+      total_erro: fromLinhas.total_erro || Number(preview.total_erro || 0),
+    };
+  }, [preview, previewLinhas]);
 
   const styles = StyleSheet.create({
     backdrop: {
@@ -312,8 +368,7 @@ export default function ColetaImportModal({
       alignItems: "center",
       justifyContent: "space-between",
     },
-    channelLogo: { width: 72, height: 22 },
-    channelLabel: { fontSize: 11, fontWeight: "700" },
+    channelLabel: { fontSize: 12, fontWeight: "700", textAlign: "center" },
     channelValue: { fontSize: 20, fontWeight: "800", marginTop: 4 },
     metaLine: {
       color: colors.textSecondary,
@@ -409,40 +464,36 @@ export default function ColetaImportModal({
               <View>
                 <View style={styles.channelRow}>
                   <View style={[styles.channelCell, { backgroundColor: "#ee4d2d" }]}>
-                    {LOGO_SHOPEE ? (
-                      <Image source={LOGO_SHOPEE} style={styles.channelLogo} resizeMode="contain" />
-                    ) : (
-                      <Text style={[styles.channelLabel, { color: "#fff" }]}>Shopee</Text>
-                    )}
-                    <Text style={[styles.channelValue, { color: "#fff" }]}>{preview.total_shopee}</Text>
+                    <Text style={[styles.channelLabel, { color: "#fff" }]}>Shopee</Text>
+                    <Text style={[styles.channelValue, { color: "#fff" }]}>
+                      {previewTotais.total_shopee}
+                    </Text>
                   </View>
                   <View style={[styles.channelCell, { backgroundColor: "#ffe600" }]}>
-                    {LOGO_FLEX ? (
-                      <Image source={LOGO_FLEX} style={styles.channelLogo} resizeMode="contain" />
-                    ) : (
-                      <Text style={[styles.channelLabel, { color: "#2d3277" }]}>Flex</Text>
-                    )}
-                    <Text style={[styles.channelValue, { color: "#2d3277" }]}>{preview.total_flex}</Text>
+                    <Text style={[styles.channelLabel, { color: "#2d3277" }]}>Flex</Text>
+                    <Text style={[styles.channelValue, { color: "#2d3277" }]}>
+                      {previewTotais.total_flex}
+                    </Text>
                   </View>
                   <View style={[styles.channelCell, { backgroundColor: "#6c757d" }]}>
                     <Text style={[styles.channelLabel, { color: "#fff" }]}>Avulso</Text>
-                    <Text style={[styles.channelValue, { color: "#fff" }]}>{preview.total_avulso}</Text>
+                    <Text style={[styles.channelValue, { color: "#fff" }]}>
+                      {previewTotais.total_avulso}
+                    </Text>
                   </View>
                   <View style={[styles.channelCell, { backgroundColor: "#2d3277" }]}>
                     <Text style={[styles.channelLabel, { color: "#fff" }]}>Total</Text>
                     <Text style={[styles.channelValue, { color: "#fff" }]}>
-                      {preview.total_importar}
+                      {previewTotais.total_importar}
                     </Text>
                   </View>
                 </View>
                 <Text style={styles.metaLine}>
-                  Já existiam {preview.total_pular} · Erros {preview.total_erro} · Endereços
-                  completos {preview.enderecos_completos} · incompletos{" "}
+                  Já existiam {previewTotais.total_pular} · Erros {previewTotais.total_erro} ·
+                  Endereços completos {preview.enderecos_completos} · incompletos{" "}
                   {preview.enderecos_incompletos}
                 </Text>
-                <Text style={styles.listTitle}>
-                  A importar ({previewLinhas.length})
-                </Text>
+                <Text style={styles.listTitle}>Linhas ({previewLinhas.length})</Text>
               </View>
 
               <FlatList
@@ -465,10 +516,10 @@ export default function ColetaImportModal({
                 <TouchableOpacity
                   style={[
                     styles.btnPrimary,
-                    busy || !(preview.total_importar > 0) ? { opacity: 0.5 } : null,
+                    busy || !(previewTotais.total_importar > 0) ? { opacity: 0.5 } : null,
                   ]}
                   onPress={() => void confirmar()}
-                  disabled={busy || !(preview.total_importar > 0)}
+                  disabled={busy || !(previewTotais.total_importar > 0)}
                 >
                   {busy ? (
                     <ActivityIndicator color="#fff" />
