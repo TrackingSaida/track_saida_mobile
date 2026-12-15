@@ -91,6 +91,7 @@ import * as Haptics from "expo-haptics";
 import { ScanFrameOverlay } from "../components/ScanFrameOverlay";
 import { listarCategoriasG, type CategoriaG } from "../pacoteGApi";
 import AvulsoLancamentoModal from "../components/AvulsoLancamentoModal";
+import ColetaImportModal from "../components/ColetaImportModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
 import { classifyCodigoParaOperacao, type ClassifyCodigoOperacaoResult } from "../parseCodigoQr";
 import {
@@ -187,6 +188,20 @@ export default function LeituraColetasScreen() {
   }, [currentUser?.id, currentUser?.uid]);
   const photoCaptureActive = usePhotoCaptureStore((s) => s.hardwareBusy);
   const pendingSelectRef = useRef<{ baseId?: number; baseNome?: string } | null>(null);
+  /** Evita /situacao atrasada regredir base importada de Coletada → Pendente. */
+  const stickyImportStatusRef = useRef<{
+    baseId?: number;
+    baseNome?: string;
+    dataOperacao: string;
+    status: SituacaoBaseColeta["status"];
+    id_execucao?: number | null;
+    total?: number;
+    shopee?: number;
+    mercado_livre?: number;
+    avulso?: number;
+  } | null>(null);
+  const dataOperacaoRef = useRef(dataOperacao);
+  dataOperacaoRef.current = dataOperacao;
   const [permission, requestPermission] = useCameraPermissions();
   const [bases, setBases] = useState<BaseItem[]>([]);
   const [base, setBase] = useState("");
@@ -233,6 +248,7 @@ export default function LeituraColetasScreen() {
   const [modoManual, setModoManual] = useState(false);
   const [opcoesCameraAbertas, setOpcoesCameraAbertas] = useState(false);
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
+  const [importModalVisible, setImportModalVisible] = useState(false);
   /** PRD-020.1: true = foto fica local e entra na outbox. */
   const [avulsoDeferUpload, setAvulsoDeferUpload] = useState(false);
   const holdScannerCamera = avulsoModalVisible || photoCaptureActive;
@@ -1051,6 +1067,36 @@ export default function LeituraColetasScreen() {
         } else if (local?.idExecucao && !item.id_execucao) {
           merged = { ...item, id_execucao: local.idExecucao };
         }
+        const sticky = stickyImportStatusRef.current;
+        const stickyDia = String(dataOperacaoRef.current || "").slice(0, 10);
+        const matchSticky =
+          sticky &&
+          sticky.dataOperacao === stickyDia &&
+          ((sticky.baseId && sticky.baseId === merged.base_id) ||
+            (sticky.baseNome && sticky.baseNome === merged.base));
+        if (matchSticky && sticky) {
+          const serverOk =
+            merged.status === sticky.status ||
+            merged.status === "coletado" ||
+            merged.status === "sem_volume";
+          if (serverOk) {
+            stickyImportStatusRef.current = null;
+          } else if (merged.status !== sticky.status) {
+            merged = {
+              ...merged,
+              status: sticky.status,
+              id_execucao: sticky.id_execucao ?? merged.id_execucao,
+              total: Math.max(Number(merged.total) || 0, Number(sticky.total) || 0),
+              shopee: Math.max(Number(merged.shopee) || 0, Number(sticky.shopee) || 0),
+              mercado_livre: Math.max(
+                Number(merged.mercado_livre) || 0,
+                Number(sticky.mercado_livre) || 0
+              ),
+              avulso: Math.max(Number(merged.avulso) || 0, Number(sticky.avulso) || 0),
+              participando: false,
+            };
+          }
+        }
         if (merged.base_id) porId[merged.base_id] = merged;
         if (merged.base) porNome[merged.base] = merged;
       });
@@ -1069,8 +1115,6 @@ export default function LeituraColetasScreen() {
     [aplicarSituacaoItens]
   );
 
-  const dataOperacaoRef = useRef(dataOperacao);
-  dataOperacaoRef.current = dataOperacao;
   /** Schema buscado online antes do snapshot existir (bases/situação em paralelo). */
   const pendingCamposAvulsoRef = useRef<Record<string, AvulsoCampoSchema[]> | null>(null);
 
@@ -3548,15 +3592,12 @@ export default function LeituraColetasScreen() {
         </View>
       ) : null}
 
-      {baseSelecionadaOk && !ignorarColeta && (podeLancarAvulso || podeMarcarSemVolume) ? (
+      {baseSelecionadaOk && !ignorarColeta && (podeLancarAvulso || podeMarcarSemVolume || podeLerColeta) ? (
         <View style={styles.outrasAcoesCard}>
           <Text style={styles.sectionTitleHome}>Outras ações nesta base</Text>
           {podeLancarAvulso ? (
             <TouchableOpacity
-              style={[
-                styles.outrasAcoesRow,
-                !podeMarcarSemVolume ? { borderBottomWidth: 0 } : null,
-              ]}
+              style={styles.outrasAcoesRow}
               onPress={() => {
                 void (async () => {
                   setAvulsoDeferUpload(!(await isOnline()));
@@ -3570,6 +3611,32 @@ export default function LeituraColetasScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.outrasAcoesTitle}>Lançar avulso</Text>
                 <Text style={styles.outrasAcoesSub}>Registrar item sem código de barras</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          ) : null}
+          {podeLerColeta && mostrarLeitura ? (
+            <TouchableOpacity
+              style={[
+                styles.outrasAcoesRow,
+                !podeMarcarSemVolume ? { borderBottomWidth: 0 } : null,
+              ]}
+              onPress={() => {
+                void (async () => {
+                  if (!(await isOnline())) {
+                    Alert.alert("Importar arquivo", "É preciso estar online para importar a planilha.");
+                    return;
+                  }
+                  setImportModalVisible(true);
+                })();
+              }}
+              disabled={loading}
+              accessibilityRole="button"
+              accessibilityLabel="Importar arquivo"
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.outrasAcoesTitle}>Importar arquivo</Text>
+                <Text style={styles.outrasAcoesSub}>CSV ou Excel lido em outro sistema</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
@@ -4298,6 +4365,145 @@ export default function LeituraColetasScreen() {
         deferPhotoUpload={avulsoDeferUpload}
         onClose={() => setAvulsoModalVisible(false)}
         onConfirm={handleLancarAvulso}
+      />
+
+      <ColetaImportModal
+        visible={importModalVisible}
+        baseNome={baseSelecionada?.base || ""}
+        dataOperacao={dataOperacao}
+        onClose={() => setImportModalVisible(false)}
+        onDone={(result) => {
+          const baseId = baseSelecionada?.id_base;
+          const baseNomeSel = baseSelecionada?.base || "";
+          const gravou =
+            Number(result?.inseridos || 0) + Number(result?.adotados || 0) > 0;
+          const statusRaw = String(result?.status_base || "").trim().toLowerCase();
+          const statusNorm =
+            statusRaw === "coletado" || statusRaw === "em_coleta" || statusRaw === "sem_volume"
+              ? statusRaw
+              : gravou
+                ? "coletado"
+                : null;
+          // Otimista: move a base para Coletada/Em coleta antes do GET /situacao.
+          if (statusNorm && (baseId || baseNomeSel)) {
+            const totais = result?.totais;
+            stickyImportStatusRef.current = {
+              baseId: baseId || undefined,
+              baseNome: baseNomeSel || undefined,
+              dataOperacao: String(dataOperacao || "").slice(0, 10),
+              status: statusNorm as SituacaoBaseColeta["status"],
+              id_execucao: result?.id_execucao ?? null,
+              total: Number(totais?.total ?? 0),
+              shopee: Number(totais?.shopee ?? 0),
+              mercado_livre: Number(totais?.mercado_livre ?? 0),
+              avulso: Number(totais?.avulso ?? 0),
+            };
+            setSituacaoPorBaseId((prev) => {
+              if (!baseId) return prev;
+              const atual = prev[baseId];
+              return {
+                ...prev,
+                [baseId]: {
+                  ...(atual || {
+                    base_id: baseId,
+                    base: baseNomeSel,
+                    participantes: [],
+                    participando: false,
+                    pode_ajudar: false,
+                    modo: "codigo",
+                    total: 0,
+                    shopee: 0,
+                    mercado_livre: 0,
+                    avulso: 0,
+                    id_execucao: null,
+                    status: "pendente" as const,
+                  }),
+                  status: statusNorm as SituacaoBaseColeta["status"],
+                  id_execucao: result?.id_execucao ?? atual?.id_execucao ?? null,
+                  total: Number(totais?.total ?? atual?.total ?? 0),
+                  shopee: Number(totais?.shopee ?? atual?.shopee ?? 0),
+                  mercado_livre: Number(totais?.mercado_livre ?? atual?.mercado_livre ?? 0),
+                  avulso: Number(totais?.avulso ?? atual?.avulso ?? 0),
+                  participando: false,
+                },
+              };
+            });
+            if (baseNomeSel) {
+              setSituacaoPorNome((prev) => {
+                const atual = prev[baseNomeSel];
+                const baseIdEff = baseId || atual?.base_id || 0;
+                return {
+                  ...prev,
+                  [baseNomeSel]: {
+                    ...(atual || {
+                      base_id: baseIdEff,
+                      base: baseNomeSel,
+                      participantes: [],
+                      participando: false,
+                      pode_ajudar: false,
+                      modo: "codigo",
+                      total: 0,
+                      shopee: 0,
+                      mercado_livre: 0,
+                      avulso: 0,
+                      id_execucao: null,
+                      status: "pendente" as const,
+                    }),
+                    base_id: baseIdEff,
+                    status: statusNorm as SituacaoBaseColeta["status"],
+                    id_execucao: result?.id_execucao ?? atual?.id_execucao ?? null,
+                    total: Number(totais?.total ?? atual?.total ?? 0),
+                    shopee: Number(totais?.shopee ?? atual?.shopee ?? 0),
+                    mercado_livre: Number(totais?.mercado_livre ?? atual?.mercado_livre ?? 0),
+                    avulso: Number(totais?.avulso ?? atual?.avulso ?? 0),
+                    participando: false,
+                  },
+                };
+              });
+            }
+            setGruposExpandidos((prev) => ({ ...prev, [statusNorm]: true }));
+            if (totais) setTotaisColeta(totais);
+          }
+          const gravados = Array.isArray(result?.itens_gravados) ? result.itens_gravados : [];
+          if (gravados.length) {
+            const mapServico = (raw: string): ServicoColeta => {
+              const s = String(raw || "").toLowerCase();
+              if (s.includes("shopee")) return "Shopee";
+              if (s.includes("mercado") || s.includes("flex") || s === "ml") return "Mercado Livre";
+              return "Avulso";
+            };
+            const ultimo = gravados[gravados.length - 1];
+            setUltimaLeitura({
+              codigo: String(ultimo.codigo || "").trim(),
+              servico: mapServico(String(ultimo.servico || "")),
+              status: "enviado",
+            });
+            setCodigosSessao((prev) => {
+              const next = new Set(prev);
+              const novos = gravados.filter((it) => {
+                const cod = String(it.codigo || "").trim();
+                return Boolean(cod) && !next.has(cod);
+              });
+              for (const it of novos) next.add(String(it.codigo || "").trim());
+              if (novos.length) {
+                setTotaisSessao((prevTotais) => {
+                  const nextTotais = { ...prevTotais };
+                  for (const it of novos) {
+                    const servico = mapServico(String(it.servico || ""));
+                    if (servico === "Shopee") nextTotais.shopee += 1;
+                    else if (servico === "Mercado Livre") nextTotais.mercado_livre += 1;
+                    else nextTotais.avulso += 1;
+                    nextTotais.total += 1;
+                  }
+                  return nextTotais;
+                });
+              }
+              return next;
+            });
+          }
+          if (baseId) void carregarResumoBase(baseId);
+          void carregarSituacao();
+        }}
       />
     </ScrollView>
       </View>
