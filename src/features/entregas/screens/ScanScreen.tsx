@@ -27,6 +27,7 @@ import { classifyCodigoParaOperacao } from "../../operacao/parseCodigoQr";
 import { useModoRemoverLeitura } from "../../operacao/hooks/useModoRemoverLeitura";
 import { confirmarERemoverLeituraPorId, mensagemErroRemocao } from "../../operacao/leiturasRemocaoApi";
 import { useScanSessionStore } from "../../../store/scanSessionStore";
+import { useSaidaConfirmacaoUiStore } from "../../../store/saidaConfirmacaoUiStore";
 import { useDeliveryStore } from "../../../store/deliveryStore";
 import { useMotoboyPrefsStore } from "../../../store/motoboyPrefsStore";
 import { useAuthStore } from "../../../store/authStore";
@@ -609,6 +610,45 @@ export default function ScanScreen({ navigation, route }: Props) {
     addLeituraStore({ id_saida: ent.id_saida, codigo: ent.codigo || "", servico: serv });
   }, [addLeituraStore]);
 
+  /** Merge sessão AGUARDANDO do servidor (ex.: pós-aceite de transferência) nos contadores do Scan. */
+  const hidratarLeiturasDaSessaoPendente = useCallback(async () => {
+    try {
+      const pendentes = await getSaidaSessoesPendentes();
+      const ativo = Boolean(pendentes.fluxo_confirmacao_ativo);
+      setFluxoConfirmacaoAtivo(ativo);
+      if (!ativo || (pendentes.total ?? 0) <= 0 || !Array.isArray(pendentes.itens)) {
+        return;
+      }
+      const itens = pendentes.itens;
+      // Merge atômico no setState: relê leituras no write para não apagar bip concurrente.
+      useScanSessionStore.setState((state) => {
+        const byId = new Map(state.leituras.map((l) => [l.id_saida, l]));
+        let mudou = false;
+        for (const item of itens) {
+          const id = Number(item.id_saida) || 0;
+          if (id <= 0 || byId.has(id)) continue;
+          byId.set(id, {
+            id_saida: id,
+            codigo: String(item.codigo || "").trim(),
+            servico: classifyServico(item.servico),
+          });
+          mudou = true;
+        }
+        if (!mudou) return state;
+        return { ...state, leituras: [...byId.values()] };
+      });
+    } catch {
+      /* offline / rede — mantém leituras locais */
+    }
+  }, []);
+
+  const confirmacaoEpoch = useSaidaConfirmacaoUiStore((s) => s.epoch);
+
+  useEffect(() => {
+    if (confirmacaoEpoch <= 0) return;
+    void hidratarLeiturasDaSessaoPendente();
+  }, [confirmacaoEpoch, hidratarLeiturasDaSessaoPendente]);
+
   const handlePostScanDelivery = useCallback(
     (idSaida: number, delivery?: EntregaListItem | null) => {
       afterStaffOrMotoboyScan(idSaida, delivery);
@@ -634,14 +674,17 @@ export default function ScanScreen({ navigation, route }: Props) {
       playErr: () => playSound("error"),
     }
   );
+  const sairModoRemoverRef = useRef(modoRemocao.sairModoRemover);
+  sairModoRemoverRef.current = modoRemocao.sairModoRemover;
 
   useFocusEffect(
     useCallback(() => {
       clearSessionIfRotaIniciada();
+      void hidratarLeiturasDaSessaoPendente();
       return () => {
-        modoRemocao.sairModoRemover();
+        sairModoRemoverRef.current();
       };
-    }, [clearSessionIfRotaIniciada, modoRemocao])
+    }, [clearSessionIfRotaIniciada, hidratarLeiturasDaSessaoPendente])
   );
 
   const removerLeitura = useCallback(

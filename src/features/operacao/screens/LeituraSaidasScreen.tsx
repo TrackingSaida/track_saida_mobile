@@ -1435,8 +1435,8 @@ export default function LeituraSaidasScreen() {
     }
     setConfirmandoLeitura(true);
     try {
-      // Staff (roles 0–2) grava SAIU_PARA_ENTREGA sem abrir sessão. Com a flag
-      // ligada o GET pode responder 200 sem sessao_id — isso não é falha de rede.
+      // Flag on: bip abre sessão AGUARDANDO; Finalizar fecha a sessão e notifica atribuição.
+      // GET 200 sem sessao_id (legado / sem bipes) → fallback conferência do dia (qtd).
       let sessaoId: number | null = null;
       let sessaoVersao: number | null = null;
       let usarCaminhoSessao = false;
