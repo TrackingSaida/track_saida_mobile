@@ -234,6 +234,12 @@ export function attachPushListeners(onNavigate: PushNavHandler): () => void {
           void useAvisosUnreadStore.getState().refresh({ playOnIncrease: false });
         });
       }
+      // Home/Scan: refetch sessão AGUARDANDO (aceite transferência / atribuição staff).
+      if (tipo === "transferencia_resolvida" || tipo === "pacotes_atribuidos") {
+        void import("../../store/saidaConfirmacaoUiStore").then(({ useSaidaConfirmacaoUiStore }) => {
+          useSaidaConfirmacaoUiStore.getState().bumpPending();
+        });
+      }
       // PRD-013: enfileira aceite no gate global (funciona sobre rota iniciada)
       if (tipo === "transferencia_pendente") {
         void import("../../features/entregas/utils/transferPendingFlow").then(

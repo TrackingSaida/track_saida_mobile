@@ -24,9 +24,8 @@ type Props = NativeStackScreenProps<MotoboyRootStackParamList, "RotaCargaHistori
 function textoEvento(item: RotaCargaEvento): string {
   const codigo = (item.codigo || "").trim() || "sem código";
   if (item.sentido === "saiu") {
-    const destino = (item.peer_nome || "").trim();
-    if (destino) return `O pedido ${codigo} foi para ${destino}`;
-    return `O pedido ${codigo} saiu da sua carga`;
+    const quem = (item.ator_nome || "").trim() || "A operação";
+    return `${quem} removeu o pedido ${codigo} da sua carga`;
   }
   const quem = (item.ator_nome || item.peer_nome || "").trim() || "A operação";
   return `${quem} adicionou o pedido ${codigo} na sua carga`;

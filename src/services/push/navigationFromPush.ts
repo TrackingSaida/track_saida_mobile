@@ -97,6 +97,13 @@ export function navigateFromPushData(
         }
         break;
       case "transferencia_resolvida":
+        // Destino: Início mostra Começar entrega / sessão; Scan hidrata via bumpPending.
+        if (motoboy) {
+          navigation.navigate("Tabs", { screen: "Inicio" });
+        } else {
+          navigation.navigate("Home", { screen: "HomeInicio" });
+        }
+        break;
       case "transferencia_recusada":
         if (motoboy) {
           navigation.navigate("Mais", { screen: "Avisos" });
