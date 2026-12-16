@@ -23,6 +23,8 @@ import {
   type ColetaImportPreview,
 } from "../coletasApi";
 
+type PreviewFiltro = "todas" | "gravar" | "erros";
+
 const PREVIEW_SAMPLE_LIMIT = 80;
 
 function isAcaoGravar(acao?: string | null): boolean {
@@ -97,6 +99,9 @@ export default function ColetaImportModal({
     mimeType?: string | null;
   } | null>(null);
   const [preview, setPreview] = useState<ColetaImportPreview | null>(null);
+  const [previewFiltro, setPreviewFiltro] = useState<PreviewFiltro>("todas");
+  const [analyzeProgress, setAnalyzeProgress] = useState("");
+  const [analyzePct, setAnalyzePct] = useState(0);
   const [resultHeadline, setResultHeadline] = useState("");
   const [resultTotais, setResultTotais] = useState("");
   const [resultStatusLabel, setResultStatusLabel] = useState("");
@@ -115,6 +120,9 @@ export default function ColetaImportModal({
     setBusy(false);
     setFileMeta(null);
     setPreview(null);
+    setPreviewFiltro("todas");
+    setAnalyzeProgress("");
+    setAnalyzePct(0);
     setResultHeadline("");
     setResultTotais("");
     setResultStatusLabel("");
@@ -168,19 +176,37 @@ export default function ColetaImportModal({
       return;
     }
     setBusy(true);
+    setAnalyzeProgress("Preparando…");
+    setAnalyzePct(0);
     try {
       const data = await previewImportColeta({
         base: baseNome,
         uri: fileMeta.uri,
         name: fileMeta.name,
         mimeType: fileMeta.mimeType,
+        onProgress: (done, total) => {
+          if (total > 0) {
+            setAnalyzeProgress(`${done}/${total}`);
+            setAnalyzePct(Math.min(100, Math.round((done / total) * 100)));
+          } else {
+            setAnalyzeProgress("Analisando…");
+          }
+        },
       });
       setPreview(data);
+      setPreviewFiltro(
+        Number(data.total_erro_potencial_avulso || 0) > 0 ? "erros" : "todas"
+      );
       setStep("preview");
     } catch (err) {
-      Alert.alert("Análise", formatApiError(err, "Falha ao analisar o arquivo."));
+      Alert.alert(
+        "Análise",
+        formatApiError(err, "Falha ao analisar o arquivo. Analise novamente.")
+      );
     } finally {
       setBusy(false);
+      setAnalyzeProgress("");
+      setAnalyzePct(0);
     }
   };
 
@@ -290,11 +316,21 @@ export default function ColetaImportModal({
   };
 
   const previewLinhas = preview?.linhas || [];
+  const previewLinhasFiltradas = useMemo(() => {
+    if (previewFiltro === "gravar") {
+      return previewLinhas.filter((l) => isAcaoGravar(l.acao));
+    }
+    if (previewFiltro === "erros") {
+      return previewLinhas.filter((l) => String(l.acao || "").toLowerCase() === "erro");
+    }
+    return previewLinhas;
+  }, [previewLinhas, previewFiltro]);
+  const previewSampleLimit = previewFiltro === "erros" ? 500 : PREVIEW_SAMPLE_LIMIT;
   const previewAmostra = useMemo(
-    () => previewLinhas.slice(0, PREVIEW_SAMPLE_LIMIT),
-    [previewLinhas]
+    () => previewLinhasFiltradas.slice(0, previewSampleLimit),
+    [previewLinhasFiltradas, previewSampleLimit]
   );
-  const previewResto = Math.max(0, previewLinhas.length - previewAmostra.length);
+  const previewResto = Math.max(0, previewLinhasFiltradas.length - previewAmostra.length);
   const previewTotais = useMemo(() => {
     const fromLinhas = totaisPreviewDasLinhas(previewLinhas);
     if (!preview || previewLinhas.length === 0) {
@@ -382,6 +418,34 @@ export default function ColetaImportModal({
       fontWeight: "700",
       marginBottom: 4,
     },
+    filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 },
+    filterChip: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    filterChipActive: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primary,
+    },
+    filterChipText: { color: colors.text, fontSize: 12, fontWeight: "600" },
+    filterChipTextActive: { color: "#fff" },
+    hintErro: { color: "#dc3545", fontSize: 12, marginBottom: 8, lineHeight: 18 },
+    analyzeBox: { marginTop: 10, marginBottom: 4 },
+    analyzeBarTrack: {
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: colors.border,
+      overflow: "hidden",
+      marginTop: 6,
+    },
+    analyzeBarFill: {
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: colors.primary,
+    },
     previewList: { flex: 1, minHeight: 0 },
     row: {
       borderBottomWidth: StyleSheet.hairlineWidth,
@@ -415,10 +479,11 @@ export default function ColetaImportModal({
     ({ item }: { item: ColetaImportLinha }) => (
       <View style={styles.row}>
         <Text style={styles.rowCode}>
-          {(item.codigo_exibicao || item.pacote || "").toString().slice(0, 28)}
+          {(item.codigo_exibicao || item.pacote || "").toString().slice(0, 40)}
         </Text>
         <Text style={styles.rowMeta}>
           {item.servico || "—"} · {labelAcao(item.acao)}
+          {item.erro_tipo === "potencial_avulso" ? " · Potencial avulso" : ""}
           {item.motivo ? ` · ${item.motivo}` : ""}
         </Text>
       </View>
@@ -453,6 +518,14 @@ export default function ColetaImportModal({
               >
                 {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Analisar</Text>}
               </TouchableOpacity>
+              {busy && analyzeProgress ? (
+                <View style={styles.analyzeBox}>
+                  <Text style={styles.sub}>Analisando… {analyzeProgress}</Text>
+                  <View style={styles.analyzeBarTrack}>
+                    <View style={[styles.analyzeBarFill, { width: `${analyzePct}%` }]} />
+                  </View>
+                </View>
+              ) : null}
               <TouchableOpacity style={styles.btnSecondary} onPress={handleClose} disabled={busy}>
                 <Text style={styles.btnTextDark}>Cancelar</Text>
               </TouchableOpacity>
@@ -476,9 +549,9 @@ export default function ColetaImportModal({
                     </Text>
                   </View>
                   <View style={[styles.channelCell, { backgroundColor: "#6c757d" }]}>
-                    <Text style={[styles.channelLabel, { color: "#fff" }]}>Avulso</Text>
+                    <Text style={[styles.channelLabel, { color: "#fff" }]}>Pot. avulso</Text>
                     <Text style={[styles.channelValue, { color: "#fff" }]}>
-                      {previewTotais.total_avulso}
+                      {Number(preview.total_erro_potencial_avulso || 0)}
                     </Text>
                   </View>
                   <View style={[styles.channelCell, { backgroundColor: "#2d3277" }]}>
@@ -493,7 +566,43 @@ export default function ColetaImportModal({
                   Endereços completos {preview.enderecos_completos} · incompletos{" "}
                   {preview.enderecos_incompletos}
                 </Text>
-                <Text style={styles.listTitle}>Linhas ({previewLinhas.length})</Text>
+                <View style={styles.filterRow}>
+                  {(
+                    [
+                      ["todas", "Todas"],
+                      ["gravar", "A gravar"],
+                      ["erros", "Erros"],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = previewFiltro === key;
+                    return (
+                      <TouchableOpacity
+                        key={key}
+                        style={[styles.filterChip, active ? styles.filterChipActive : null]}
+                        onPress={() => setPreviewFiltro(key)}
+                      >
+                        <Text
+                          style={[
+                            styles.filterChipText,
+                            active ? styles.filterChipTextActive : null,
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                {previewFiltro === "erros" &&
+                Number(preview.total_erro_potencial_avulso || 0) > 0 ? (
+                  <Text style={styles.hintErro}>
+                    Códigos que não são Shopee/Flex. Lance esses avulsos fora da importação.
+                  </Text>
+                ) : null}
+                <Text style={styles.listTitle}>
+                  Linhas ({previewLinhasFiltradas.length}
+                  {previewFiltro !== "todas" ? ` de ${previewLinhas.length}` : ""})
+                </Text>
               </View>
 
               <FlatList
@@ -509,6 +618,9 @@ export default function ColetaImportModal({
                   previewResto > 0 ? (
                     <Text style={styles.listFooter}>… e mais {previewResto} linhas</Text>
                   ) : null
+                }
+                ListEmptyComponent={
+                  <Text style={styles.listFooter}>Nenhuma linha neste filtro.</Text>
                 }
               />
 
@@ -532,6 +644,7 @@ export default function ColetaImportModal({
                   onPress={() => {
                     setStep("file");
                     setPreview(null);
+                    setPreviewFiltro("todas");
                   }}
                   disabled={busy}
                 >

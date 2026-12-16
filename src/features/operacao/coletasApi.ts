@@ -126,12 +126,19 @@ export type ColetaImportLinha = {
   endereco_raw?: string | null;
   acao?: string;
   motivo?: string | null;
+  erro_tipo?: string | null;
   servico?: string | null;
   servico_key?: string | null;
   codigo?: string | null;
   codigo_exibicao?: string | null;
   endereco?: Record<string, unknown> | null;
   campos_avulso?: Record<string, string> | null;
+};
+
+export type ColetaImportErroPotencialAvulso = {
+  linha?: number;
+  pacote: string;
+  motivo: string;
 };
 
 export type ColetaImportPreview = {
@@ -143,9 +150,20 @@ export type ColetaImportPreview = {
   total_avulso: number;
   total_pular: number;
   total_erro: number;
+  total_erro_potencial_avulso?: number;
+  erros_potencial_avulso?: ColetaImportErroPotencialAvulso[];
   enderecos_completos: number;
   enderecos_incompletos: number;
   linhas: ColetaImportLinha[];
+};
+
+export type ColetaImportPreviewJobStatus = {
+  job_id: string;
+  status: "queued" | "running" | "done" | "error" | string;
+  done: number;
+  total: number;
+  message?: string | null;
+  result?: ColetaImportPreview | null;
 };
 
 export type ColetaImportItemGravado = {
@@ -177,24 +195,68 @@ export type ColetaImportGeocodeResult = {
   falhas: number;
 };
 
-export async function previewImportColeta(params: {
+export async function startPreviewImportColeta(params: {
   base: string;
   uri: string;
   name: string;
   mimeType?: string | null;
-}): Promise<ColetaImportPreview> {
+}): Promise<{ job_id: string }> {
   const form = new FormData();
   form.append("file", {
     uri: params.uri,
     name: params.name || "import.csv",
     type: params.mimeType || "application/octet-stream",
   } as unknown as Blob);
-  const { data } = await client.post<ColetaImportPreview>(
+  const { data } = await client.post<{ job_id: string }>(
     `/coletas/import/preview?base=${encodeURIComponent(params.base)}`,
     form,
-    { headers: { "Content-Type": "multipart/form-data" } }
+    {
+      headers: { "Content-Type": "multipart/form-data" },
+      timeout: 120_000,
+    }
   );
   return data;
+}
+
+export async function getPreviewImportColetaStatus(
+  jobId: string
+): Promise<ColetaImportPreviewJobStatus> {
+  const { data } = await client.get<ColetaImportPreviewJobStatus>(
+    `/coletas/import/preview/${encodeURIComponent(jobId)}`,
+    { timeout: 60_000 }
+  );
+  return data;
+}
+
+export async function previewImportColeta(params: {
+  base: string;
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+  onProgress?: (done: number, total: number) => void;
+}): Promise<ColetaImportPreview> {
+  const start = await startPreviewImportColeta(params);
+  const jobId = start?.job_id;
+  if (!jobId) throw new Error("Resposta inválida da análise.");
+  const started = Date.now();
+  const maxMs = 10 * 60 * 1000;
+  while (Date.now() - started < maxMs) {
+    const status = await getPreviewImportColetaStatus(jobId);
+    params.onProgress?.(Number(status.done || 0), Number(status.total || 0));
+    if (status.status === "done") {
+      if (!status.result) {
+        // Snapshot incompleto: continua o poll.
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      return status.result;
+    }
+    if (status.status === "error") {
+      throw new Error(status.message || "Falha ao analisar o arquivo. Analise novamente.");
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error("A análise demorou demais. Analise novamente.");
 }
 
 export async function confirmarImportColeta(params: {
