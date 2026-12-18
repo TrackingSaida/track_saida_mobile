@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -19,8 +19,10 @@ import {
   avisoItemKey,
   isComunicadoKind,
   kindLabel,
+  limparAvisos,
   listAvisos,
   marcarItemLido,
+  marcarTodosLidos,
   type AvisoItem,
 } from "../api";
 import { useAvisosUnreadStore } from "../../../store/avisosUnreadStore";
@@ -36,20 +38,38 @@ export default function AvisosScreen({ navigation }: Props) {
   const [items, setItems] = useState<AvisoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const busyActionRef = useRef(false);
+  const loadGenRef = useRef(0);
   const refreshUnread = useAvisosUnreadStore((s) => s.refresh);
   const role = useAuthStore((s) => s.currentUser?.role) as number | undefined;
   const recusadosTotal = usePedidosRecusadosStore((s) => s.total);
   const refreshRecusados = usePedidosRecusadosStore((s) => s.refresh);
   const mostrarFaixaRecusados = isAdminRole(role) && recusadosTotal > 0;
 
+  const hasUnread = useMemo(() => items.some((item) => !item.lido), [items]);
+  const hasItems = items.length > 0;
+
+  const setBusy = useCallback((value: boolean) => {
+    busyActionRef.current = value;
+    setBusyAction(value);
+  }, []);
+
   const load = useCallback(async (soft = false) => {
+    if (busyActionRef.current) return;
+    const gen = ++loadGenRef.current;
     if (soft) setRefreshing(true);
     else setLoading(true);
     try {
       const rows = await listAvisos();
+      if (gen !== loadGenRef.current || busyActionRef.current) return;
       const cached = useAvisosCacheStore.getState().list();
       const byKey = new Map<string, AvisoItem>();
-      for (const row of cached) byKey.set(avisoItemKey(row), row);
+      for (const row of cached) {
+        // Cache de comunicado já lido não deve voltar ao feed após limpar/marcar.
+        if (row.lido) continue;
+        byKey.set(avisoItemKey(row), row);
+      }
       for (const row of rows) {
         byKey.set(avisoItemKey(row), row);
         if (isComunicadoKind(row.kind) && (row.source || "aviso") === "aviso") {
@@ -66,18 +86,13 @@ export default function AvisosScreen({ navigation }: Props) {
       );
       void refreshUnread();
     } catch {
-      const cached = useAvisosCacheStore.getState().list();
-      setItems(
-        [...cached].sort((a, b) => {
-          const ta = a.criado_em || "";
-          const tb = b.criado_em || "";
-          if (ta !== tb) return tb.localeCompare(ta);
-          return b.id - a.id;
-        })
-      );
+      if (gen !== loadGenRef.current) return;
+      // Mantém lista atual; não substitui só pelo cache parcial (sem inbox).
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (gen === loadGenRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [refreshUnread]);
 
@@ -92,6 +107,23 @@ export default function AvisosScreen({ navigation }: Props) {
     () =>
       StyleSheet.create({
         container: { flex: 1, backgroundColor: colors.background },
+        headerActions: {
+          flexDirection: "column",
+          alignItems: "flex-end",
+          gap: 2,
+        },
+        headerAction: {
+          paddingVertical: 2,
+          paddingHorizontal: 2,
+        },
+        headerActionText: {
+          fontSize: 12,
+          fontWeight: "700",
+          color: colors.primary,
+        },
+        headerActionDisabled: {
+          opacity: 0.45,
+        },
         card: {
           backgroundColor: colors.backgroundCard,
           borderRadius: 12,
@@ -143,10 +175,75 @@ export default function AvisosScreen({ navigation }: Props) {
     });
   };
 
+  const onMarcarTodas = () => {
+    if (!hasUnread || busyAction) return;
+    Alert.alert("Marcar todas como lidas", "Deseja marcar todos os avisos como lidos?", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Marcar todas",
+        onPress: () => {
+          void (async () => {
+            setBusy(true);
+            loadGenRef.current += 1;
+            try {
+              const res = await marcarTodosLidos();
+              if (!res.ok) {
+                Alert.alert("Erro", "Não foi possível marcar os avisos como lidos.");
+                return;
+              }
+              useAvisosCacheStore.getState().markAllRead();
+              setItems((prev) => prev.map((row) => ({ ...row, lido: true })));
+              void refreshUnread({ playOnIncrease: false });
+            } catch {
+              Alert.alert("Erro", "Não foi possível marcar os avisos como lidos.");
+            } finally {
+              setBusy(false);
+            }
+          })();
+        },
+      },
+    ]);
+  };
+
+  const onLimpar = () => {
+    if (!hasItems || busyAction) return;
+    Alert.alert("Limpar avisos", "Remover todos os avisos da lista?", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Limpar",
+        style: "destructive",
+        onPress: () => {
+          void (async () => {
+            setBusy(true);
+            loadGenRef.current += 1;
+            try {
+              const res = await limparAvisos();
+              if (!res.ok) {
+                Alert.alert("Erro", "Não foi possível limpar os avisos.");
+                return;
+              }
+              useAvisosCacheStore.getState().clear();
+              setItems([]);
+              void refreshUnread({ playOnIncrease: false });
+            } catch {
+              Alert.alert("Erro", "Não foi possível limpar os avisos.");
+            } finally {
+              setBusy(false);
+            }
+          })();
+        },
+      },
+    ]);
+  };
+
   const onPressItem = async (item: AvisoItem) => {
     if (!item.lido) {
       try {
         await marcarItemLido(item);
+        const updated = { ...item, lido: true };
+        if (isComunicadoKind(item.kind) && (item.source || "aviso") === "aviso") {
+          useAvisosCacheStore.getState().upsert(updated);
+        }
         setItems((prev) =>
           prev.map((row) =>
             avisoItemKey(row) === avisoItemKey(item) ? { ...row, lido: true } : row
@@ -194,16 +291,52 @@ export default function AvisosScreen({ navigation }: Props) {
     Alert.alert(item.titulo, item.mensagem);
   };
 
+  const headerActions =
+    hasItems || hasUnread ? (
+      <View style={styles.headerActions}>
+        {hasUnread ? (
+          <TouchableOpacity
+            style={[styles.headerAction, busyAction && styles.headerActionDisabled]}
+            onPress={onMarcarTodas}
+            disabled={busyAction}
+            accessibilityLabel="Marcar todas como lidas"
+          >
+            <Text style={styles.headerActionText}>Marcar todas</Text>
+          </TouchableOpacity>
+        ) : null}
+        {hasItems ? (
+          <TouchableOpacity
+            style={[styles.headerAction, busyAction && styles.headerActionDisabled]}
+            onPress={onLimpar}
+            disabled={busyAction}
+            accessibilityLabel="Limpar avisos"
+          >
+            <Text style={styles.headerActionText}>Limpar</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    ) : null;
+
   return (
     <View style={styles.container}>
-      <ScreenHeaderBar title="Avisos" onBack={() => navigation.goBack()} />
+      <ScreenHeaderBar
+        title="Avisos"
+        onBack={() => navigation.goBack()}
+        rightElement={headerActions}
+      />
       {loading ? (
         <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
       ) : (
         <FlatList
           data={items}
           keyExtractor={(item) => avisoItemKey(item)}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} />}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void load(true)}
+              enabled={!busyAction}
+            />
+          }
           ListHeaderComponent={
             mostrarFaixaRecusados ? (
               <TouchableOpacity style={styles.faixaRecusado} onPress={goPedidosRecusados}>
