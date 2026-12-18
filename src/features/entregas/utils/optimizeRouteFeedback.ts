@@ -41,14 +41,20 @@ export function showOptimizeAlert(result: OptimizeRouteResult): void {
   if (result.message === "success") {
     Alert.alert("Rota otimizada", "A ordem das paradas foi atualizada com sucesso.");
   } else if (result.message === "partial") {
+    const n = result.semCoordenadas?.length ?? 0;
     Alert.alert(
       "Rota otimizada parcialmente",
-      "Alguns endereços sem coordenadas ficaram ao final da rota."
+      n > 0
+        ? `${n} pacote${n !== 1 ? "s" : ""} sem coordenadas ficaram ao final da rota.`
+        : "Alguns endereços sem coordenadas ficaram ao final da rota."
     );
   } else if (result.message === "local_fallback") {
+    const n = result.semCoordenadas?.length ?? 0;
     Alert.alert(
       "Ordenação local",
-      "Não foi possível otimizar online; usamos a ordenação local por proximidade."
+      n > 0
+        ? `Não foi possível otimizar online; usamos a ordenação local. ${n} pacote${n !== 1 ? "s" : ""} sem coordenadas ficaram ao final.`
+        : "Não foi possível otimizar online; usamos a ordenação local por proximidade."
     );
   }
 }

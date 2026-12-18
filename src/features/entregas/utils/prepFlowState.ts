@@ -11,17 +11,26 @@ export type PrepSecondaryAction =
   | "scan_more"
   | "edit_ordering"
   | "locate_package"
+  | "locate_pins"
   | "open_route_builder"
   | "generate_partial_route"
   | "rebuild_route";
 
-export type PrepStatusChip = "empty" | "missing_addresses" | "ready" | "route_ready" | "route_active";
+export type PrepStatusChip =
+  | "empty"
+  | "missing_addresses"
+  | "missing_pins"
+  | "ready"
+  | "route_ready"
+  | "route_active";
 
 export type PrepFlowInput = {
   totalPedidos: number;
   comEndereco: number;
   semEndereco: number;
   withCoordsCount: number;
+  /** Endereço informado, mas sem latitude/longitude. */
+  semPinCount?: number;
   routeOrderLength: number;
   /** Pedidos ainda pendentes na rota ativa (exclui entregues/ausentes). */
   routePendingCount?: number;
@@ -47,6 +56,7 @@ export type PrepFlowView = {
   statusHint: string | null;
   prontosParaRota: number;
   precisamEndereco: number;
+  precisamPin: number;
   hideAddAddressButton: boolean;
   addressCompleteMessage: string | null;
   canGenerateRoute: boolean;
@@ -65,6 +75,14 @@ function missingAddressChipLabel(count: number): string {
   return `${count} pacote${count !== 1 ? "s" : ""} sem endereço`;
 }
 
+function missingPinChipLabel(count: number): string {
+  return `${count} pacote${count !== 1 ? "s" : ""} sem pin no mapa`;
+}
+
+function missingPinHint(count: number): string {
+  return `${count} pacote${count !== 1 ? "s" : ""} sem pin no mapa. Você pode tentar localizar antes de gerar a rota.`;
+}
+
 /** Rota ativa + pacotes sem endereço ou quantidade preparada diferente da rota. */
 export function canRebuildActiveRoute(input: PrepFlowInput): boolean {
   const routeActive =
@@ -80,7 +98,8 @@ function buildSecondaries(
   input: PrepFlowInput,
   primary: PrepPrimaryAction,
   canGeneratePartialRoute: boolean,
-  rebuildActive: boolean
+  rebuildActive: boolean,
+  semPinCount: number
 ): PrepSecondaryItem[] {
   const items: PrepSecondaryItem[] = [];
 
@@ -94,6 +113,21 @@ function buildSecondaries(
   }
 
   if (
+    semPinCount > 0 &&
+    input.routeOrderLength === 0 &&
+    input.activeRouteId == null &&
+    input.apiRouteStatus !== "rota_pronta" &&
+    input.apiRouteStatus !== "em_entrega"
+  ) {
+    items.push({
+      action: "locate_pins",
+      label: "Tentar localizar no mapa",
+      subtitle: `${semPinCount} sem pin`,
+      iconKey: "prepLocatePins",
+    });
+  }
+
+  if (
     canGeneratePartialRoute &&
     primary !== "generate_route" &&
     input.activeRouteId == null &&
@@ -102,7 +136,7 @@ function buildSecondaries(
     items.push({
       action: "generate_partial_route",
       label: "Gerar rota parcial",
-      subtitle: `${input.withCoordsCount} pacote${input.withCoordsCount !== 1 ? "s" : ""} prontos`,
+      subtitle: `${input.comEndereco} com endereço · ${input.withCoordsCount} com pin`,
       iconKey: "prepGenerateRoute",
     });
   }
@@ -151,10 +185,15 @@ export function derivePrepFlowView(input: PrepFlowInput): PrepFlowView {
     separationViewed,
     apiRouteStatus,
   } = input;
+  const semPinCount = Math.max(0, Number(input.semPinCount || 0));
 
   const hideAddAddressButton = semEndereco === 0;
   const addressCompleteMessage =
-    semEndereco === 0 && totalPedidos > 0 ? "Todos os endereços foram informados" : null;
+    semEndereco === 0 && totalPedidos > 0
+      ? semPinCount > 0
+        ? "Endereços informados — faltam pins no mapa"
+        : "Todos os endereços foram informados"
+      : null;
   const hasServerRoute =
     apiRouteStatus === "rota_pronta" ||
     apiRouteStatus === "em_entrega" ||
@@ -193,9 +232,20 @@ export function derivePrepFlowView(input: PrepFlowInput): PrepFlowView {
   } else if (semEndereco > 0) {
     statusChip = "missing_addresses";
     statusChipLabel = missingAddressChipLabel(semEndereco);
-    statusHint = canGeneratePartialRoute
-      ? `${semEndereco} pacote${semEndereco !== 1 ? "s" : ""} sem endereço ficarão de fora se gerar rota parcial.`
-      : null;
+    const parts: string[] = [];
+    if (canGeneratePartialRoute) {
+      parts.push(
+        `${semEndereco} pacote${semEndereco !== 1 ? "s" : ""} sem endereço ficarão de fora se gerar rota parcial.`
+      );
+    }
+    if (semPinCount > 0) {
+      parts.push(missingPinHint(semPinCount));
+    }
+    statusHint = parts.length ? parts.join(" ") : null;
+  } else if (semPinCount > 0) {
+    statusChip = "missing_pins";
+    statusChipLabel = missingPinChipLabel(semPinCount);
+    statusHint = missingPinHint(semPinCount);
   } else {
     statusChip = "ready";
     statusChipLabel = "Pronto para gerar rota";
@@ -239,7 +289,8 @@ export function derivePrepFlowView(input: PrepFlowInput): PrepFlowView {
     input,
     primaryAction,
     canGeneratePartialRoute,
-    rebuildActive
+    rebuildActive,
+    semPinCount
   );
 
   return {
@@ -252,6 +303,7 @@ export function derivePrepFlowView(input: PrepFlowInput): PrepFlowView {
     statusHint,
     prontosParaRota: comEndereco,
     precisamEndereco: semEndereco,
+    precisamPin: semPinCount,
     hideAddAddressButton,
     addressCompleteMessage,
     canGenerateRoute,

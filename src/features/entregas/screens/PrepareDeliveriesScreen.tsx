@@ -36,6 +36,7 @@ import PrepProgressList from "../components/PrepProgressList";
 import PrepAddressExistsModal from "../components/PrepAddressExistsModal";
 import PrepScanSheet from "../components/PrepScanSheet";
 import PrepSeparatePackagesSheet from "../components/PrepSeparatePackagesSheet";
+import RoutePartialReviewModal from "../components/RoutePartialReviewModal";
 import VoiceAddressModal from "../components/VoiceAddressModal";
 import type { EntregaListItem } from "../types";
 import {
@@ -84,6 +85,7 @@ import {
   resolveSearchCityDefaults,
   setCidadesOperacaoFetcher,
 } from "../utils/resolveSearchCityDefaults";
+import { geocodePrepBatch } from "../utils/geocodePrepBatch";
 import ConfirmRouteDestinationModal from "../components/ConfirmRouteDestinationModal";
 import PrepExportSheet from "../components/PrepExportSheet";
 import { exportEnderecosXlsx, shareExportedFile } from "../utils/exportEnderecos";
@@ -185,6 +187,11 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
   const [showDestinationModal, setShowDestinationModal] = useState(false);
   const [homeAddressDraft, setHomeAddressDraft] = useState<MotoboyHomeAddress | null>(null);
   const [confirmingDestination, setConfirmingDestination] = useState(false);
+  const [locatingPins, setLocatingPins] = useState(false);
+  const [locatePinsProgress, setLocatePinsProgress] = useState("");
+  const [showPinReviewModal, setShowPinReviewModal] = useState(false);
+  const [pinReviewDeliveries, setPinReviewDeliveries] = useState<EntregaListItem[]>([]);
+  const locatePinsGenRef = useRef(0);
   const setRouteDestination = useRouteDestinationStore((s) => s.setDestination);
   const disableDestinationMode = useRouteDestinationStore((s) => s.disableDestinationMode);
 
@@ -476,6 +483,12 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
     [deliveriesWithAddress]
   );
 
+  const semPinDeliveries = useMemo(
+    () =>
+      deliveriesWithAddress.filter((d) => d.latitude == null || d.longitude == null),
+    [deliveriesWithAddress]
+  );
+
   const routePendingCount = useMemo(
     () =>
       routeOrder.filter(
@@ -491,6 +504,7 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
         comEndereco,
         semEndereco,
         withCoordsCount: withCoords.length,
+        semPinCount: semPinDeliveries.length,
         routeOrderLength: routeOrder.length,
         routePendingCount,
         activeRouteId,
@@ -501,6 +515,7 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
       comEndereco,
       semEndereco,
       withCoords.length,
+      semPinDeliveries.length,
       routeOrder.length,
       routePendingCount,
       activeRouteId,
@@ -514,6 +529,7 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
       case "route_ready":
         return { bg: colors.success + "22", fg: colors.success };
       case "missing_addresses":
+      case "missing_pins":
         return { bg: colors.warning + "22", fg: colors.warning };
       case "route_active":
         return { bg: colors.primary + "22", fg: colors.primary };
@@ -1058,12 +1074,33 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
   }, [showAdvancedForm]);
 
   const runOptimizeAfterPrep = useCallback(async () => {
+    // Lê do store (não da closure): após geocode em lote a lista muda.
+    const withAddr = useDeliveryStore.getState().deliveriesWithAddress;
+    const withCoordsNow = withAddr.filter(
+      (d) => d.latitude != null && d.longitude != null
+    );
+    if (withCoordsNow.length < 2) {
+      Alert.alert(
+        "Atenção",
+        "É necessário pelo menos 2 entregas com coordenadas para criar a rota."
+      );
+      return;
+    }
+    if (withAddr.length > 100) {
+      Alert.alert(
+        "Atenção",
+        `Máximo de 100 pacotes por rota. Há ${withAddr.length} com endereço. Remova alguns antes de gerar.`
+      );
+      return;
+    }
+
     setOptimizingLabel("Criando rota...");
     setOptimizing(true);
     try {
       abandonOptimizeIdempotencyKey();
       clearActiveRouteState();
-      setRouteDeliveries(withCoords);
+      // Inclui pacotes com endereço sem pin — a API coloca sem_coordenadas no fim da ordem.
+      setRouteDeliveries(withAddr);
       // silent: evita Alert nativo sobre o MapView no mount (crash Android com muitos pins).
       const result = await runOptimizeRouteWithFeedback(optimizeRoute, { silent: true });
       if (!result?.ok) {
@@ -1078,14 +1115,27 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
     } finally {
       setOptimizing(false);
     }
-  }, [
-    withCoords,
-    clearActiveRouteState,
-    clearRoute,
-    setRouteDeliveries,
-    optimizeRoute,
-    navigation,
-  ]);
+  }, [clearActiveRouteState, clearRoute, setRouteDeliveries, optimizeRoute, navigation]);
+
+  const cancelLocatePins = useCallback(() => {
+    locatePinsGenRef.current += 1;
+    setLocatingPins(false);
+    setLocatePinsProgress("");
+    // Atualiza pins já gravados nos chunks concluídos antes do cancel.
+    void loadDeliveries();
+  }, [loadDeliveries]);
+
+  useEffect(() => {
+    return () => {
+      locatePinsGenRef.current += 1;
+    };
+  }, []);
+
+  const openPinReview = useCallback((items: EntregaListItem[]) => {
+    if (!items.length) return;
+    setPinReviewDeliveries(items);
+    setShowPinReviewModal(true);
+  }, []);
 
   const openDestinationFlow = useCallback(() => {
     warmupOptimizeGps();
@@ -1135,6 +1185,122 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
     runOptimizeAfterPrep,
   ]);
 
+  const confirmPartialThenGenerate = useCallback(() => {
+    const state = useDeliveryStore.getState();
+    const semAddr = state.deliveriesWithoutAddress.length;
+    const withAddr = state.deliveriesWithAddress.length;
+    if (semAddr <= 0) {
+      askDestinationAndGenerate();
+      return;
+    }
+    Alert.alert(
+      "Gerar rota parcial",
+      `${semAddr} pacote${semAddr !== 1 ? "s" : ""} sem endereço ficará${semAddr !== 1 ? "ão" : ""} de fora desta rota. Deseja continuar com ${withAddr} pacote${withAddr !== 1 ? "s" : ""} com endereço (inclui sem pin no fim)?`,
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Continuar", onPress: () => askDestinationAndGenerate() },
+      ]
+    );
+  }, [askDestinationAndGenerate]);
+
+  const runLocatePinsBatch = useCallback(
+    async (opts?: { thenGenerate?: boolean; partial?: boolean }) => {
+      const targets = useDeliveryStore
+        .getState()
+        .deliveriesWithAddress.filter((d) => d.latitude == null || d.longitude == null);
+      const continueAfterLocate = () => {
+        if (opts?.partial) confirmPartialThenGenerate();
+        else askDestinationAndGenerate();
+      };
+      if (!targets.length) {
+        Alert.alert("Mapa", "Todos os pacotes com endereço já têm pin.");
+        if (opts?.thenGenerate) continueAfterLocate();
+        return;
+      }
+
+      const gen = ++locatePinsGenRef.current;
+      const stillActive = () => gen === locatePinsGenRef.current;
+      setLocatingPins(true);
+      setLocatePinsProgress(`0/${targets.length}`);
+
+      try {
+        const batch = await geocodePrepBatch(
+          targets.map((d) => d.id_saida),
+          {
+            stillActive,
+            onProgress: (p) => {
+              if (!stillActive()) return;
+              setLocatePinsProgress(`${p.done}/${p.total}`);
+            },
+          }
+        );
+        if (!stillActive()) return;
+
+        await loadDeliveries();
+        if (!stillActive()) return;
+
+        const remaining = useDeliveryStore
+          .getState()
+          .deliveriesWithAddress.filter((d) => d.latitude == null || d.longitude == null);
+
+        setLocatingPins(false);
+        setLocatePinsProgress("");
+
+        if (batch.cancelled) return;
+
+        const okCount = Math.max(0, targets.length - remaining.length);
+        if (remaining.length > 0) {
+          const buttons: {
+            text: string;
+            style?: "cancel" | "destructive" | "default";
+            onPress?: () => void;
+          }[] = [
+            {
+              text: "Revisar sem pin",
+              onPress: () => openPinReview(remaining),
+            },
+          ];
+          if (opts?.thenGenerate) {
+            buttons.push({
+              text: "Gerar rota mesmo assim",
+              onPress: () => continueAfterLocate(),
+            });
+          } else {
+            buttons.push({ text: "OK", style: "cancel" });
+          }
+          Alert.alert(
+            "Localização no mapa",
+            `${okCount} com pin · ${remaining.length} sem pin.`,
+            buttons
+          );
+          return;
+        }
+
+        Alert.alert(
+          "Localização no mapa",
+          `${okCount} endereço${okCount === 1 ? "" : "s"} com pin.`,
+          opts?.thenGenerate
+            ? [
+                { text: "Cancelar", style: "cancel" },
+                { text: "Gerar rota", onPress: () => continueAfterLocate() },
+              ]
+            : [{ text: "OK" }]
+        );
+      } catch (err) {
+        if (!stillActive()) return;
+        setLocatingPins(false);
+        setLocatePinsProgress("");
+        // Mesmo com erro, tenta puxar o que o servidor já gravou nos chunks anteriores.
+        void loadDeliveries();
+        Alert.alert(
+          "Localização no mapa",
+          formatApiError(err, "Não foi possível localizar os endereços. Tente novamente.")
+        );
+      }
+    },
+    [askDestinationAndGenerate, confirmPartialThenGenerate, loadDeliveries, openPinReview]
+  );
+
   const handleConfirmDestination = useCallback(
     async (address: MotoboyHomeAddress) => {
       setConfirmingDestination(true);
@@ -1181,24 +1347,60 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
         Alert.alert("Atenção", "É necessário pelo menos 2 entregas com coordenadas para criar a rota.");
         return;
       }
+      const withAddrCount = useDeliveryStore.getState().deliveriesWithAddress.length;
+      if (withAddrCount > 100) {
+        Alert.alert(
+          "Atenção",
+          `Máximo de 100 pacotes por rota. Há ${withAddrCount} com endereço. Remova alguns antes de gerar.`
+        );
+        return;
+      }
 
       warmupOptimizeGps();
 
-      if (opts?.partial && semEndereco > 0) {
+      const semPinNow = useDeliveryStore
+        .getState()
+        .deliveriesWithAddress.filter((d) => d.latitude == null || d.longitude == null).length;
+
+      const proceedAfterPinCheck = () => {
+        if (opts?.partial) confirmPartialThenGenerate();
+        else askDestinationAndGenerate();
+      };
+
+      if (semPinNow > 0) {
         Alert.alert(
-          "Gerar rota parcial",
-          `${semEndereco} pacote${semEndereco !== 1 ? "s" : ""} sem endereço ficará${semEndereco !== 1 ? "ão" : ""} de fora desta rota. Deseja continuar com ${withCoords.length} pacote${withCoords.length !== 1 ? "s" : ""} prontos?`,
+          "Pacotes sem pin",
+          `Há ${semPinNow} pacote${semPinNow !== 1 ? "s" : ""} sem pin. Eles ficam no fim da rota. Quer tentar localizar agora?`,
           [
             { text: "Cancelar", style: "cancel" },
-            { text: "Continuar", onPress: () => askDestinationAndGenerate() },
+            {
+              text: "Gerar mesmo assim",
+              onPress: () => proceedAfterPinCheck(),
+            },
+            {
+              text: "Tentar localizar",
+              onPress: () => {
+                void runLocatePinsBatch({
+                  thenGenerate: true,
+                  partial: opts?.partial,
+                });
+              },
+            },
           ]
         );
         return;
       }
 
-      askDestinationAndGenerate();
+      proceedAfterPinCheck();
     },
-    [withCoords, semEndereco, navigation, reconcileActiveRoute, askDestinationAndGenerate]
+    [
+      withCoords,
+      navigation,
+      reconcileActiveRoute,
+      askDestinationAndGenerate,
+      confirmPartialThenGenerate,
+      runLocatePinsBatch,
+    ]
   );
 
   useEffect(() => {
@@ -1361,6 +1563,9 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
         case "locate_package":
           navigation.navigate("RouteBuilder", { openLocatePackage: true });
           break;
+        case "locate_pins":
+          void runLocatePinsBatch();
+          break;
         case "open_route_builder":
           navigation.navigate("RouteBuilder");
           break;
@@ -1374,11 +1579,28 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
           break;
       }
     },
-    [navigation, prepOrdemModo, prepServicoInicio, handleGerarRotaOtimizada, handleStartScan, handleRefazerRota]
+    [
+      navigation,
+      prepOrdemModo,
+      prepServicoInicio,
+      handleGerarRotaOtimizada,
+      handleStartScan,
+      handleRefazerRota,
+      runLocatePinsBatch,
+    ]
+  );
+
+  const handleCorrigirPinReview = useCallback(
+    (delivery: EntregaListItem) => {
+      setShowPinReviewModal(false);
+      openAddressForm(delivery, { mode: "edit", afterSave: "none" });
+    },
+    [openAddressForm]
   );
 
   const primaryDisabled =
     optimizing ||
+    locatingPins ||
     (prepFlow.primaryAction === "generate_route" && withCoords.length < 2) ||
     (prepFlow.primaryAction === "start_route" &&
       routeOrder.length === 0 &&
@@ -1457,6 +1679,12 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
           <Text style={styles.label}>Precisam de endereço</Text>
           <Text style={styles.value}>{prepFlow.precisamEndereco}</Text>
         </View>
+        {prepFlow.precisamPin > 0 ? (
+          <View style={styles.row}>
+            <Text style={styles.label}>Sem pin no mapa</Text>
+            <Text style={styles.value}>{prepFlow.precisamPin}</Text>
+          </View>
+        ) : null}
         {prepFlow.statusChipLabel ? (
           <View style={[styles.statusChip, { backgroundColor: statusChipStyle.bg }]}>
             <Text style={[styles.statusChipText, { color: statusChipStyle.fg }]}>
@@ -1476,7 +1704,14 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
       ) : null}
 
       {prepFlow.addressCompleteMessage ? (
-        <Text style={styles.statusMessage}>{prepFlow.addressCompleteMessage}</Text>
+        <Text
+          style={[
+            styles.statusMessage,
+            prepFlow.precisamPin > 0 ? { color: colors.warning } : null,
+          ]}
+        >
+          {prepFlow.addressCompleteMessage}
+        </Text>
       ) : null}
 
       <View style={styles.actionsBlock}>
@@ -1515,16 +1750,18 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
 
         {prepFlow.secondaryActions.map((sec) => {
           const isRouteSecondary =
-            sec.action === "generate_partial_route" || sec.action === "rebuild_route";
+            sec.action === "generate_partial_route" ||
+            sec.action === "rebuild_route" ||
+            sec.action === "locate_pins";
           return (
             <TouchableOpacity
               key={sec.action}
               style={[
                 isRouteSecondary ? styles.btnOutlineRoute : styles.btnOutline,
-                optimizing && styles.btnDisabled,
+                (optimizing || locatingPins) && styles.btnDisabled,
               ]}
               onPress={() => handleSecondaryAction(sec.action)}
-              disabled={optimizing}
+              disabled={optimizing || locatingPins}
               activeOpacity={0.85}
             >
               <View style={styles.btnOutlineInner}>
@@ -1582,6 +1819,39 @@ export default function PrepareDeliveriesScreen({ navigation, route }: Props) {
           </View>
         </View>
       </Modal>
+
+      <Modal visible={locatingPins} transparent animationType="fade">
+        <View style={styles.optimizingOverlay}>
+          <View style={styles.optimizingBox}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={styles.optimizingTitle}>Localizando no mapa…</Text>
+            {locatePinsProgress ? (
+              <Text style={styles.optimizingHint}>{locatePinsProgress}</Text>
+            ) : null}
+            <Text style={styles.optimizingHint}>
+              Pode demorar em listas grandes. Já gravados não são desfeitos.
+            </Text>
+            <TouchableOpacity
+              style={{ marginTop: 16, paddingVertical: 10, paddingHorizontal: 16 }}
+              onPress={cancelLocatePins}
+              accessibilityRole="button"
+            >
+              <Text style={{ color: colors.primary, fontWeight: "600", fontSize: 16 }}>
+                Cancelar
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <RoutePartialReviewModal
+        visible={showPinReviewModal}
+        deliveries={pinReviewDeliveries}
+        title="Sem pin no mapa"
+        subtitle={`${pinReviewDeliveries.length} pacote${pinReviewDeliveries.length !== 1 ? "s" : ""} sem coordenadas — corrija o endereço para tentar de novo`}
+        onClose={() => setShowPinReviewModal(false)}
+        onCorrigir={handleCorrigirPinReview}
+      />
 
       <PrepScanSheet
         visible={showScanSheet}
