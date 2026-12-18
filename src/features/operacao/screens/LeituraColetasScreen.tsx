@@ -1495,21 +1495,33 @@ export default function LeituraColetasScreen() {
           const dMl = normalizado.mercado_livre - (Number(prev.mercado_livre) || 0);
           const dAvulso = normalizado.avulso - (Number(prev.avulso) || 0);
           if (dShopee || dMl || dAvulso) {
-            // Rollback/descarte: aplica o snapshot de forma absoluta (não só delta),
-            // para sessão e resumo não ficarem acima do que restou na outbox.
-            setTotaisSessao(normalizado);
-            setTotaisColeta(normalizado);
+            const aplicarDelta = (atual: TotaisColetaBase): TotaisColetaBase => {
+              const shopee = Math.max(0, (Number(atual.shopee) || 0) + dShopee);
+              const mercado_livre = Math.max(0, (Number(atual.mercado_livre) || 0) + dMl);
+              const avulso = Math.max(0, (Number(atual.avulso) || 0) + dAvulso);
+              return { shopee, mercado_livre, avulso, total: shopee + mercado_livre + avulso };
+            };
+            // Rollback/descarte com espelho: sessão + resumo acompanham o delta do snapshot.
+            setTotaisSessao(aplicarDelta);
+            setTotaisColeta(aplicarDelta);
           }
         } else {
-          // Sem espelho (ex.: descarte com tela reaberta na mesma base): snapshot absoluto.
-          // maxTotaisColeta aqui preservaria contador fantasma após zerar a outbox.
-          if (totalSnap <= 0) {
-            setTotaisSessao(TOTAIS_VAZIOS);
-            setTotaisColeta(TOTAIS_VAZIOS);
-          } else {
-            setTotaisSessao(normalizado);
-            setTotaisColeta(normalizado);
-          }
+          // Sem espelho (descarte com tela reaberta na mesma base):
+          // sessão = snapshot local; dia = situação/servidor ∪ locais (sem preservar fantasma em `atual`).
+          setTotaisSessao(totalSnap <= 0 ? TOTAIS_VAZIOS : normalizado);
+          const situacao =
+            situacaoPorBaseId[bumpedBaseId] ||
+            Object.values(situacaoPorNome).find((s) => s.base_id === bumpedBaseId);
+          const baselineSituacao =
+            situacao != null
+              ? {
+                  total: Number(situacao.total) || 0,
+                  shopee: Number(situacao.shopee) || 0,
+                  mercado_livre: Number(situacao.mercado_livre) || 0,
+                  avulso: Number(situacao.avulso) || 0,
+                }
+              : null;
+          setTotaisColeta(maxTotaisColeta(baselineSituacao, normalizado));
         }
       }
       const feedback = useColetaTransferPendingStore.getState().consumeFeedback();
@@ -1524,8 +1536,11 @@ export default function LeituraColetasScreen() {
     pintarColetadaSeFinalizarOk(bumpedBaseId);
   }, [
     baseSelecionada?.id_base,
+    maxTotaisColeta,
     pintarColetadaSeFinalizarOk,
     pushFeedback,
+    situacaoPorBaseId,
+    situacaoPorNome,
     transferLastTotaisBaseId,
     transferTotaisEpoch,
   ]);
@@ -1543,29 +1558,28 @@ export default function LeituraColetasScreen() {
   }, [outboxFinalizarFingerprint, pintarColetadaSeFinalizarOk]);
 
   React.useEffect(() => {
-    const discarded = useColetaTransferPendingStore.getState().consumeLeituraDescartada();
-    if (!discarded) return;
+    const discardedList = useColetaTransferPendingStore.getState().consumeLeiturasDescartadas();
+    if (!discardedList.length) return;
     const baseId = baseSelecionada?.id_base;
-    if (!baseId || discarded.baseId !== baseId) return;
+    if (!baseId) return;
+    const daBase = discardedList.filter((d) => d.baseId === baseId);
+    if (!daBase.length) return;
+    const codigos = new Set(daBase.map((d) => d.codigo));
     setCodigosSessao((prev) => {
-      if (!prev.has(discarded.codigo)) return prev;
+      let changed = false;
       const next = new Set(prev);
-      next.delete(discarded.codigo);
+      for (const codigo of codigos) {
+        if (next.delete(codigo)) changed = true;
+      }
+      if (!changed) return prev;
       if (next.size === 0) {
-        const snapTotal =
-          Number(
-            useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
-              ?.totaisLocais?.total
-          ) || 0;
-        if (snapTotal <= 0) {
-          setTotaisSessao(TOTAIS_VAZIOS);
-          setTotaisColeta(TOTAIS_VAZIOS);
-        }
+        // Só zera contador da sessão; o dia (totaisColeta) vem do resumo/situação ∪ locais.
+        setTotaisSessao(TOTAIS_VAZIOS);
       }
       return next;
     });
     setUltimaLeitura((atual) =>
-      atual && atual.codigo === discarded.codigo ? null : atual
+      atual && codigos.has(atual.codigo) ? null : atual
     );
   }, [baseSelecionada?.id_base, leituraDescartadaEpoch]);
 
