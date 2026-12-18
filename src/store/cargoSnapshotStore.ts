@@ -1,6 +1,9 @@
 import * as FileSystem from "expo-file-system/legacy";
 import type { EntregaListItem } from "../features/entregas/types";
 import { getTodayISO } from "../features/entregas/api";
+import { cargoSignature } from "./cargoSignature";
+
+export { cargoSignature } from "./cargoSignature";
 
 const CARGO_DIR = "cargo_snapshots/";
 const SNAPSHOT_VERSION = 1;
@@ -12,7 +15,7 @@ export type CargoSnapshot = {
   data: string;
   updatedAt: string;
   pendingDeliveries: EntregaListItem[];
-  /** Assinatura curta para set idempotente (ids + length). */
+  /** Assinatura curta para set idempotente (ids + length + coords). */
   signature: string;
 };
 
@@ -26,18 +29,6 @@ function safeSubBase(subBase: string): string {
 
 function snapshotPath(motoboyId: number, subBase: string, data: string): string {
   return `${cargoRoot()}cargo_${motoboyId}_${safeSubBase(subBase)}_${data}.json`;
-}
-
-export function cargoSignature(pending: EntregaListItem[]): string {
-  const ids = pending.map((d) => d.id_saida).join(",");
-  const campos = pending
-    .map((d) => {
-      const e = (d.campos_obrigatorios_entregue || []).join(".");
-      const a = (d.campos_obrigatorios_ausente || []).join(".");
-      return `${d.id_saida}:${e}/${a}`;
-    })
-    .join("|");
-  return `${pending.length}:${ids}:${campos}`;
 }
 
 async function ensureCargoDir(): Promise<void> {

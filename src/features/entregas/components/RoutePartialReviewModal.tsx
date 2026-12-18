@@ -22,6 +22,8 @@ interface RoutePartialReviewModalProps {
   geocodedCoords?: Record<number, { latitude: number; longitude: number }>;
   geocodedMeta?: GeocodedMetaMap;
   legacyValidationCache?: LegacyValidationCache;
+  title?: string;
+  subtitle?: string;
   onClose: () => void;
   onCorrigir: (delivery: EntregaListItem) => void;
 }
@@ -32,6 +34,8 @@ export default function RoutePartialReviewModal({
   geocodedCoords,
   geocodedMeta,
   legacyValidationCache,
+  title = "Endereços para revisão",
+  subtitle,
   onClose,
   onCorrigir,
 }: RoutePartialReviewModalProps) {
@@ -80,9 +84,10 @@ export default function RoutePartialReviewModal({
     <Modal visible={visible} transparent animationType="slide">
       <View style={styles.overlay}>
         <View style={styles.box}>
-          <Text style={styles.title}>Endereços para revisão</Text>
+          <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>
-            {deliveries.length} endereço{deliveries.length !== 1 ? "s" : ""} precisam de atenção
+            {subtitle ??
+              `${deliveries.length} endereço${deliveries.length !== 1 ? "s" : ""} precisam de atenção`}
           </Text>
           <FlatList
             data={deliveries}

@@ -1326,19 +1326,28 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
         };
       }
 
-      const withCoords = pendentes.filter(
-        (d) => withAddress(d) && d.latitude != null && d.longitude != null
-      );
-      if (withCoords.length === 0) {
+      const withAddr = pendentes.filter(withAddress);
+      const withCoordsCount = withAddr.filter(
+        (d) => d.latitude != null && d.longitude != null
+      ).length;
+      if (withCoordsCount < 2) {
         return {
           ok: false,
           reason: "no_pending",
           message:
-            "Os pedidos pendentes ainda não têm endereço completo para montar a rota.",
+            withCoordsCount === 0
+              ? "Os pedidos pendentes ainda não têm endereço completo para montar a rota."
+              : "É necessário pelo menos 2 entregas com coordenadas para montar a rota.",
+        };
+      }
+      if (withAddr.length > 100) {
+        return {
+          ok: false,
+          reason: "error",
+          message: `Máximo de 100 pacotes por rota. Há ${withAddr.length} com endereço.`,
         };
       }
 
-      const withAddr = pendentes.filter(withAddress);
       const withoutAddr = pendentes.filter((d) => !withAddress(d));
       set({
         pendingDeliveries: pendentes,
@@ -1348,7 +1357,8 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
         locallyFinalizedSaidaIds: pruneExpiredLocallyFinalized(get().locallyFinalizedSaidaIds),
       });
 
-      get().setRouteDeliveries(withCoords);
+      // Inclui sem pin — API coloca sem_coordenadas no fim (igual gerar rota na prep).
+      get().setRouteDeliveries(withAddr);
       const destState = useRouteDestinationStore.getState();
       const endOpts =
         destState.useDestination && destState.end

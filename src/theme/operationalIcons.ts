@@ -23,6 +23,7 @@ export const operationalIcons = {
   prepScan: "scan-outline",
   prepAddAddress: "location-outline",
   prepGenerateRoute: "map-outline",
+  prepLocatePins: "pin-outline",
   prepSeparate: "file-tray-stacked-outline",
   prepStartRoute: "navigate-outline",
   prepEditOrder: "list-outline",

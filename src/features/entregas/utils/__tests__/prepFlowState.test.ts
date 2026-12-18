@@ -47,7 +47,7 @@ test("com endereços pendentes exibe scan_more e rota parcial quando há coords 
   const partial = view.secondaryActions.find((s) => s.action === "generate_partial_route");
   assert.ok(partial);
   assert.equal(partial.label, "Gerar rota parcial");
-  assert.equal(partial.subtitle, "12 pacotes prontos");
+  assert.equal(partial.subtitle, "12 com endereço · 12 com pin");
 });
 
 test("com endereços pendentes e menos de 2 coords não oferece rota parcial", () => {
@@ -131,5 +131,53 @@ test("rota ativa após entregas não oferece Refazer só porque a ordem total é
   assert.equal(
     view.secondaryActions.some((s) => s.action === "rebuild_route"),
     false
+  );
+});
+
+test("com endereço completo mas sem pin indica missing_pins e CTA localizar", () => {
+  const view = derivePrepFlowView({
+    ...baseInput,
+    withCoordsCount: 10,
+    semPinCount: 4,
+  });
+  assert.equal(view.statusChip, "missing_pins");
+  assert.equal(view.statusChipLabel, "4 pacotes sem pin no mapa");
+  assert.equal(view.precisamPin, 4);
+  assert.equal(view.canGenerateRoute, true);
+  assert.match(view.statusHint ?? "", /sem pin no mapa/);
+  assert.equal(view.addressCompleteMessage, "Endereços informados — faltam pins no mapa");
+  const locate = view.secondaryActions.find((s) => s.action === "locate_pins");
+  assert.ok(locate);
+  assert.equal(locate.label, "Tentar localizar no mapa");
+  assert.equal(locate.subtitle, "4 sem pin");
+});
+
+test("sem pinCount zero mantém chip ready e sem locate_pins", () => {
+  const view = derivePrepFlowView({
+    ...baseInput,
+    semPinCount: 0,
+  });
+  assert.equal(view.statusChip, "ready");
+  assert.equal(view.precisamPin, 0);
+  assert.equal(
+    view.secondaryActions.some((s) => s.action === "locate_pins"),
+    false
+  );
+});
+
+test("sem endereço e sem pin combina hints", () => {
+  const view = derivePrepFlowView({
+    ...baseInput,
+    comEndereco: 10,
+    semEndereco: 2,
+    withCoordsCount: 8,
+    semPinCount: 2,
+  });
+  assert.equal(view.statusChip, "missing_addresses");
+  assert.match(view.statusHint ?? "", /sem endereço/);
+  assert.match(view.statusHint ?? "", /sem pin/);
+  assert.equal(
+    view.secondaryActions.some((s) => s.action === "locate_pins"),
+    true
   );
 });
