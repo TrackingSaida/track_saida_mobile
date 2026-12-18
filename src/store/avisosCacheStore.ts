@@ -6,6 +6,8 @@ type AvisosCacheState = {
   upsert: (item: AvisoItem) => void;
   get: (id: number) => AvisoItem | undefined;
   list: () => AvisoItem[];
+  clear: () => void;
+  markAllRead: () => void;
 };
 
 function mergeAviso(prev: AvisoItem | undefined, next: AvisoItem): AvisoItem {
@@ -47,4 +49,13 @@ export const useAvisosCacheStore = create<AvisosCacheState>((set, get) => ({
     })),
   get: (id) => get().byId[id],
   list: () => Object.values(get().byId),
+  clear: () => set({ byId: {} }),
+  markAllRead: () =>
+    set((state) => {
+      const next: Record<number, AvisoItem> = {};
+      for (const [id, item] of Object.entries(state.byId)) {
+        next[Number(id)] = { ...item, lido: true };
+      }
+      return { byId: next };
+    }),
 }));

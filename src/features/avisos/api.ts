@@ -103,6 +103,18 @@ export async function marcarItemLido(item: AvisoItem): Promise<void> {
   await marcarAvisoLido(item.id);
 }
 
+export async function marcarTodosLidos(): Promise<{ ok: boolean; marked: number }> {
+  const { data } = await apiClient.post<{ ok: boolean; marked: number }>(
+    "/mobile/avisos/marcar-todos-lidos"
+  );
+  return { ok: Boolean(data?.ok), marked: Number(data?.marked || 0) };
+}
+
+export async function limparAvisos(): Promise<{ ok: boolean; removed: number }> {
+  const { data } = await apiClient.post<{ ok: boolean; removed: number }>("/mobile/avisos/limpar");
+  return { ok: Boolean(data?.ok), removed: Number(data?.removed || 0) };
+}
+
 export async function criarAviso(payload: {
   titulo: string;
   mensagem: string;
