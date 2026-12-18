@@ -8,7 +8,7 @@ import {
   PHOTO_PIPELINE_TIMEOUT_MS,
   PREPARE_MAX_WIDTH,
   createPhotoAttemptId,
-  shouldSkipImageResize,
+  shouldSkipPrepareResize,
   type PendingCaptureScope,
   type PhotoPickResult,
   type TakePhotoResult,
@@ -35,6 +35,13 @@ export type PreparePhotoMeta = {
   source?: "camera" | "gallery";
   /** Emite estágios prepare_* na telemetria. */
   trackStages?: boolean;
+  /**
+   * Maior eixo do pictureSize aplicado na captura.
+   * Só é usado para pular resize quando `sizeTrusted` é true.
+   */
+  captureMaxEdge?: number | null;
+  /** true só após onCameraReady com o pictureSize efetivamente aplicado. */
+  sizeTrusted?: boolean | null;
 };
 
 export type PreparePhotoResult = PhotoPickResult & {
@@ -283,7 +290,11 @@ async function fileSizeBytes(uri: string): Promise<number | undefined> {
   return undefined;
 }
 
-/** Redimensiona se necessário e copia para URI única. Se o resize falhar, usa o arquivo original. */
+function isUnderPhotosDir(uri: string): boolean {
+  return !!PHOTOS_DIR && uri.startsWith(PHOTOS_DIR);
+}
+
+/** Redimensiona se necessário e garante URI no armazenamento do app. Se o resize falhar, usa o arquivo original. */
 export async function preparePhoto(
   uri: string,
   indexHint?: number,
@@ -314,9 +325,22 @@ export async function preparePhoto(
     await FileSystem.copyAsync({ from: uri, to: dest });
   };
 
-  if (shouldSkipImageResize(size)) {
-    await copyOriginal();
-    const outSize = (await fileSizeBytes(dest)) ?? size;
+  const skipResize = shouldSkipPrepareResize({
+    captureMaxEdge: meta?.captureMaxEdge,
+    sizeBytes: size,
+    sizeTrusted: meta?.sizeTrusted,
+  });
+
+  if (skipResize) {
+    // Já persistido em delivery_photos (capture_*.jpg): reutiliza — uma cópia só.
+    let finalUri = uri;
+    let finalFilename = uri.split("/").pop() || filename;
+    if (!isUnderPhotosDir(uri)) {
+      await copyOriginal();
+      finalUri = dest;
+      finalFilename = filename;
+    }
+    const outSize = (await fileSizeBytes(finalUri)) ?? size;
     if (track) {
       void trackBaixaFotoStage({
         stage: "prepare_done",
@@ -332,9 +356,9 @@ export async function preparePhoto(
       });
     }
     return {
-      uri: dest,
+      uri: finalUri,
       mimeType: "image/jpeg",
-      filename,
+      filename: finalFilename,
       bytesIn: size,
       bytesOut: outSize,
       skippedResize: true,
@@ -366,6 +390,34 @@ export async function preparePhoto(
         error_code: "RESIZE_FAIL",
         flushNow: true,
       });
+    }
+    if (isUnderPhotosDir(uri) && uri !== dest) {
+      // Mantém o arquivo já em disco (não apaga enquanto rascunho puder apontar).
+      const outSize = (await fileSizeBytes(uri)) ?? size;
+      if (track) {
+        void trackBaixaFotoStage({
+          stage: "prepare_done",
+          attempt_id: meta!.attemptId!,
+          source,
+          kind: meta?.kind,
+          id_saida: meta?.idSaida,
+          client_action_id: meta?.clientActionId,
+          duration_ms: Date.now() - prepareStarted,
+          bytes_in: size ?? null,
+          bytes_out: outSize ?? null,
+          skipped_resize: false,
+          error_code: "RESIZE_FALLBACK",
+        });
+      }
+      return {
+        uri,
+        mimeType: "image/jpeg",
+        filename: uri.split("/").pop() || filename,
+        bytesIn: size,
+        bytesOut: outSize,
+        skippedResize: false,
+        resizeFailed: true,
+      };
     }
     await copyOriginal();
   }

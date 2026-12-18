@@ -12,9 +12,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   CAMERA_HARDWARE_RELEASE_MS,
   PHOTO_PIPELINE_TIMEOUT_MS,
+  PICTURE_SIZE_DISCOVERY_TIMEOUT_MS,
   createPhotoAttemptId,
+  normalizePictureSize,
   pickComprovantePictureSize,
+  pictureSizeMaxEdge,
 } from "../services/photoFlowUtils";
+import {
+  loadCachedPictureSize,
+  saveCachedPictureSize,
+} from "../services/comprovantePictureSizeCache";
 import {
   persistCapturedPhoto,
   preparePhoto,
@@ -35,28 +42,91 @@ export default function InAppPhotoCaptureModal() {
   const complete = usePhotoCaptureStore((s) => s.complete);
   const setProcessing = usePhotoCaptureStore((s) => s.setProcessing);
   const [permission, requestPermission] = useCameraPermissions();
-  const [cameraReady, setCameraReady] = useState(false);
+  /** Hardware liberado e CameraView montável. */
+  const [mountCamera, setMountCamera] = useState(false);
+  /** Disparo liberado: pictureSize aplicado (ou fallback) + onCameraReady. */
+  const [shutterReady, setShutterReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
-  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
+  const [pictureSize, setPictureSizeState] = useState<string | undefined>(undefined);
   const cameraRef = useRef<CameraView>(null);
   const busyRef = useRef(false);
+  /** Espelho do pictureSize para onCameraReady (evita closure velha). */
+  const pictureSizeRef = useRef<string | undefined>(undefined);
+  /** Tamanho recém-aplicado; espera o próximo onCameraReady do rebind. */
+  const pendingSizeRef = useRef<string | null>(null);
+  const discoveringRef = useRef(false);
+  const shutterReadyRef = useRef(false);
+  /** pictureSize confirmado por onCameraReady após bind/rebind. */
+  const sizeTrustedRef = useRef(false);
+  /** Timeout abandonou a espera do rebind — não aplicar pictureSize nesta sessão. */
+  const discoveryAbandonedRef = useRef(false);
+
+  const setPictureSize = (size: string | undefined) => {
+    pictureSizeRef.current = size;
+    setPictureSizeState(size);
+  };
+
+  const armShutter = () => {
+    if (shutterReadyRef.current) return;
+    shutterReadyRef.current = true;
+    setShutterReady(true);
+  };
+
+  const abandonSizeDiscovery = () => {
+    discoveryAbandonedRef.current = true;
+    pendingSizeRef.current = null;
+    discoveringRef.current = false;
+    sizeTrustedRef.current = false;
+  };
 
   useEffect(() => {
     if (!active) {
-      setCameraReady(false);
+      setMountCamera(false);
+      setShutterReady(false);
       setCapturing(false);
       setPictureSize(undefined);
       busyRef.current = false;
+      pendingSizeRef.current = null;
+      discoveringRef.current = false;
+      shutterReadyRef.current = false;
+      sizeTrustedRef.current = false;
+      discoveryAbandonedRef.current = false;
       void setRouteTrackingProfile("route");
       return;
     }
+
     void setRouteTrackingProfile("photo");
-    const timer = setTimeout(() => setCameraReady(true), CAMERA_HARDWARE_RELEASE_MS);
+    let cancelled = false;
+
+    const boot = async () => {
+      const cached = await loadCachedPictureSize();
+      if (cancelled) return;
+      if (cached) {
+        setPictureSize(cached);
+      }
+      await sleep(CAMERA_HARDWARE_RELEASE_MS);
+      if (cancelled) return;
+      setMountCamera(true);
+    };
+
+    void boot();
+
     return () => {
-      clearTimeout(timer);
+      cancelled = true;
       void setRouteTrackingProfile("route");
     };
   }, [active]);
+
+  useEffect(() => {
+    if (!active || !mountCamera) return;
+    const timer = setTimeout(() => {
+      if (shutterReadyRef.current) return;
+      // Não espera mais o rebind: libera sem confiar na largura nesta captura.
+      abandonSizeDiscovery();
+      armShutter();
+    }, PICTURE_SIZE_DISCOVERY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [active, mountCamera]);
 
   useEffect(() => {
     if (!active) return;
@@ -68,13 +138,63 @@ export default function InAppPhotoCaptureModal() {
   const handleCameraReady = async () => {
     const camera = cameraRef.current;
     if (!camera) return;
+
+    // Rebind após setar pictureSize: tamanho confirmado.
+    if (pendingSizeRef.current) {
+      if (discoveryAbandonedRef.current) {
+        pendingSizeRef.current = null;
+        discoveringRef.current = false;
+        return;
+      }
+      pendingSizeRef.current = null;
+      discoveringRef.current = false;
+      sizeTrustedRef.current = true;
+      armShutter();
+      return;
+    }
+
+    if (discoveryAbandonedRef.current) {
+      armShutter();
+      return;
+    }
+
+    if (discoveringRef.current) return;
+    discoveringRef.current = true;
+
     try {
       const sizes = await camera.getAvailablePictureSizesAsync();
       const chosen = pickComprovantePictureSize(sizes);
-      if (chosen) setPictureSize(chosen);
+      const normalized = chosen ? normalizePictureSize(chosen) : null;
+
+      if (discoveryAbandonedRef.current || shutterReadyRef.current) {
+        // Timeout já liberou: só grava cache para a próxima abertura (sem rebind agora).
+        if (normalized) void saveCachedPictureSize(normalized);
+        discoveringRef.current = false;
+        return;
+      }
+
+      if (normalized) {
+        void saveCachedPictureSize(normalized);
+        const applied = pictureSizeRef.current;
+        if (applied && applied === normalized) {
+          // Cache (ou bind) bate com a lista nativa — confiar e liberar.
+          sizeTrustedRef.current = true;
+          discoveringRef.current = false;
+          armShutter();
+          return;
+        }
+        // Aplicar tamanho validado e esperar o próximo onCameraReady.
+        pendingSizeRef.current = normalized;
+        setPictureSize(normalized);
+        return;
+      }
     } catch (e) {
       console.warn("[InAppPhotoCapture] pictureSize indisponível", e);
     }
+
+    discoveringRef.current = false;
+    sizeTrustedRef.current = false;
+    armShutter();
   };
 
   const handleCancel = () => {
@@ -94,7 +214,7 @@ export default function InAppPhotoCaptureModal() {
   };
 
   const handleShutter = async () => {
-    if (busyRef.current || capturing || processing) return;
+    if (busyRef.current || capturing || processing || !shutterReady) return;
     const camera = cameraRef.current;
     if (!camera) return;
 
@@ -103,6 +223,8 @@ export default function InAppPhotoCaptureModal() {
     const kind = scope?.kind ?? null;
     const idSaida = scope?.idSaida ?? null;
     const clientActionId = scope?.clientActionId ?? null;
+    const sizeTrusted = sizeTrustedRef.current;
+    const captureMaxEdge = sizeTrusted ? pictureSizeMaxEdge(pictureSizeRef.current) : null;
     const pipelineStarted = Date.now();
 
     busyRef.current = true;
@@ -198,11 +320,17 @@ export default function InAppPhotoCaptureModal() {
           idSaida,
           source: "camera",
           trackStages: true,
+          captureMaxEdge,
+          sizeTrusted,
         }),
         sleep(remaining).then(() => {
           throw Object.assign(new Error("timeout"), { name: "PhotoPipelineTimeout" });
         }),
       ]);
+
+      if (prepared.uri !== persisted.uri) {
+        await savePendingCaptureUri(prepared.uri, scope);
+      }
 
       complete({ ok: true, photo: prepared });
     } catch (e) {
@@ -237,6 +365,7 @@ export default function InAppPhotoCaptureModal() {
 
   const permissionDenied = permission && !permission.granted;
   const busy = capturing || processing;
+  const preparingCamera = mountCamera && !shutterReady && !permissionDenied;
 
   return (
     <Modal
@@ -246,7 +375,7 @@ export default function InAppPhotoCaptureModal() {
       onRequestClose={handleCancel}
     >
       <View style={styles.root}>
-        {cameraReady && !permissionDenied ? (
+        {mountCamera && !permissionDenied ? (
           <CameraView
             ref={cameraRef}
             style={StyleSheet.absoluteFill}
@@ -278,14 +407,18 @@ export default function InAppPhotoCaptureModal() {
         ) : null}
 
         <View style={[styles.bottomBar, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
-          <Text style={styles.hint}>Aponte para o comprovante e toque no botão</Text>
+          <Text style={styles.hint}>
+            {preparingCamera
+              ? "Preparando câmera…"
+              : "Aponte para o comprovante e toque no botão"}
+          </Text>
           <TouchableOpacity
-            style={[styles.shutter, busy && styles.shutterDisabled]}
+            style={[styles.shutter, (busy || !shutterReady) && styles.shutterDisabled]}
             onPress={() => void handleShutter()}
-            disabled={busy || !cameraReady || !!permissionDenied}
+            disabled={busy || !shutterReady || !!permissionDenied}
             accessibilityLabel="Tirar foto"
           >
-            {busy ? (
+            {busy || preparingCamera ? (
               <ActivityIndicator color="#111" />
             ) : (
               <View style={styles.shutterInner} />
@@ -336,7 +469,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderRadius: 10,
-    },
+  },
   permissionBtnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
   bottomBar: {
     position: "absolute",
