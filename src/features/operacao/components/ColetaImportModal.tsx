@@ -25,8 +25,6 @@ import {
 
 type PreviewFiltro = "todas" | "gravar" | "erros";
 
-const PREVIEW_SAMPLE_LIMIT = 80;
-
 function isAcaoGravar(acao?: string | null): boolean {
   const a = String(acao || "").toLowerCase();
   return a === "importar" || a === "adotar";
@@ -349,12 +347,6 @@ export default function ColetaImportModal({
     }
     return previewLinhas;
   }, [previewLinhas, previewFiltro]);
-  const previewSampleLimit = previewFiltro === "erros" ? 500 : PREVIEW_SAMPLE_LIMIT;
-  const previewAmostra = useMemo(
-    () => previewLinhasFiltradas.slice(0, previewSampleLimit),
-    [previewLinhasFiltradas, previewSampleLimit]
-  );
-  const previewResto = Math.max(0, previewLinhasFiltradas.length - previewAmostra.length);
   const previewTotais = useMemo(() => {
     const fromLinhas = totaisPreviewDasLinhas(previewLinhas);
     if (!preview || previewLinhas.length === 0) {
@@ -382,6 +374,9 @@ export default function ColetaImportModal({
       flex: 1,
       backgroundColor: "rgba(0,0,0,0.45)",
       justifyContent: "flex-end",
+    },
+    backdropDismiss: {
+      ...StyleSheet.absoluteFillObject,
     },
     sheet: {
       backgroundColor: colors.backgroundCard,
@@ -517,11 +512,9 @@ export default function ColetaImportModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
-      <Pressable style={styles.backdrop} onPress={handleClose}>
-        <View
-          style={[styles.sheet, step === "preview" ? styles.sheetPreview : null]}
-          onStartShouldSetResponder={() => true}
-        >
+      <View style={styles.backdrop}>
+        <Pressable style={styles.backdropDismiss} onPress={handleClose} accessibilityRole="button" />
+        <View style={[styles.sheet, step === "preview" ? styles.sheetPreview : null]}>
           <Text style={styles.title}>Importar arquivo</Text>
           {step !== "result" ? <Text style={styles.sub}>Base: {baseNome}</Text> : null}
 
@@ -586,7 +579,11 @@ export default function ColetaImportModal({
                   </View>
                 </View>
                 <Text style={styles.metaLine}>
-                  Já existiam {previewTotais.total_pular} · Erros {previewTotais.total_erro} ·
+                  Analisadas {Number(preview.total_linhas || previewLinhas.length)}
+                  {Number(preview.linhas_ignoradas_vazias || 0) > 0
+                    ? ` · ignoradas ${Number(preview.linhas_ignoradas_vazias)} vazias`
+                    : ""}{" "}
+                  · Já existiam {previewTotais.total_pular} · Erros {previewTotais.total_erro} ·
                   Endereços completos {preview.enderecos_completos} · incompletos{" "}
                   {preview.enderecos_incompletos}
                 </Text>
@@ -631,18 +628,13 @@ export default function ColetaImportModal({
 
               <FlatList
                 style={styles.previewList}
-                data={previewAmostra}
+                data={previewLinhasFiltradas}
                 keyExtractor={(item, index) =>
                   `${item.linha ?? index}-${item.pacote ?? ""}-${index}`
                 }
                 renderItem={renderPreviewRow}
                 nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
-                ListFooterComponent={
-                  previewResto > 0 ? (
-                    <Text style={styles.listFooter}>… e mais {previewResto} linhas</Text>
-                  ) : null
-                }
                 ListEmptyComponent={
                   <Text style={styles.listFooter}>Nenhuma linha neste filtro.</Text>
                 }
@@ -722,7 +714,7 @@ export default function ColetaImportModal({
             </View>
           ) : null}
         </View>
-      </Pressable>
+      </View>
     </Modal>
   );
 }

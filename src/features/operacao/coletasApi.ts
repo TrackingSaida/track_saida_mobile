@@ -144,6 +144,8 @@ export type ColetaImportErroPotencialAvulso = {
 export type ColetaImportPreview = {
   base?: string;
   total_linhas: number;
+  /** Linhas do arquivo sem pacote/endereço/cliente (não entram na análise). */
+  linhas_ignoradas_vazias?: number;
   total_importar: number;
   total_flex: number;
   total_shopee: number;
