@@ -200,8 +200,6 @@ export default function LeituraColetasScreen() {
     mercado_livre?: number;
     avulso?: number;
   } | null>(null);
-  const dataOperacaoRef = useRef(dataOperacao);
-  dataOperacaoRef.current = dataOperacao;
   const [permission, requestPermission] = useCameraPermissions();
   const [bases, setBases] = useState<BaseItem[]>([]);
   const [base, setBase] = useState("");
@@ -215,6 +213,10 @@ export default function LeituraColetasScreen() {
     if (dataOpParam && dataOpParam < hoje) return dataOpParam;
     return hoje;
   });
+  const dataOperacaoRef = useRef(dataOperacao);
+  dataOperacaoRef.current = dataOperacao;
+  /** Dia operacional da lista `bases` em memória — evita bip offline em outro dataOperacao. */
+  const basesDataOperacaoRef = useRef(dataOperacao);
   const isRetroativo = dataOperacao < hojeOperacaoLocal();
   const [manualAcrescentar, setManualAcrescentar] = useState(false);
   const [modalRetroativoVisible, setModalRetroativoVisible] = useState(false);
@@ -1008,6 +1010,8 @@ export default function LeituraColetasScreen() {
   situacaoSelecionadaRef.current = situacaoSelecionada;
   const baseSelecionadaRef = React.useRef(baseSelecionada);
   baseSelecionadaRef.current = baseSelecionada;
+  const basesRef = React.useRef(bases);
+  basesRef.current = bases;
   /** Espelho de totaisLocais para calcular delta em rollback/descarte do outbox. */
   const lastTotaisLocaisRef = useRef<TotaisColetaBase | null>(null);
 
@@ -1108,7 +1112,11 @@ export default function LeituraColetasScreen() {
 
   const aplicarSnapshotOffline = useCallback(
     (snap: ColetaDaySnapshot) => {
-      setBases(snap.bases || []);
+      const lista = snap.bases || [];
+      setBases(lista);
+      if (lista.length > 0) {
+        basesDataOperacaoRef.current = (snap.dataOperacao || "").slice(0, 10);
+      }
       if (snap.config) setConfigColeta(snap.config);
       aplicarSituacaoItens(snap.situacaoItens || [], snap.estadoPorBaseId);
     },
@@ -1267,8 +1275,14 @@ export default function LeituraColetasScreen() {
         dataOperacao,
         currentUser?.sub_base
       );
-      if (snap) {
+      if (snap && snap.bases.length > 0) {
         aplicarSnapshotOffline(snap);
+        return;
+      }
+      if (snap) {
+        // Situação/config do snap sem apagar lista já carregada nesta sessão.
+        if (snap.config) setConfigColeta(snap.config);
+        aplicarSituacaoItens(snap.situacaoItens || [], snap.estadoPorBaseId);
         return;
       }
       setSituacaoPorBaseId({});
@@ -1787,6 +1801,7 @@ export default function LeituraColetasScreen() {
     try {
       const lista = await listarBasesAtivas();
       setBases(lista);
+      basesDataOperacaoRef.current = dataOperacaoRef.current;
       // Libera a folha assim que a lista chega; snapshot não bloqueia o seletor.
       setCarregandoBases(false);
       void persistirSnapshotDia({ basesLista: lista });
@@ -1825,6 +1840,13 @@ export default function LeituraColetasScreen() {
       );
       if (snap && snap.bases.length > 0) {
         aplicarSnapshotOffline(snap);
+        return;
+      }
+      // Lista já carregada neste dataOperacao: não alertar nem limpar a UI.
+      const mesmaDataSessao =
+        basesRef.current.length > 0 &&
+        (basesDataOperacaoRef.current || "").slice(0, 10) === dataOperacao.slice(0, 10);
+      if (mesmaDataSessao) {
         return;
       }
       Alert.alert(
@@ -1888,6 +1910,8 @@ export default function LeituraColetasScreen() {
   liberarParticipacaoVaziaAtualRef.current = liberarParticipacaoVaziaAtual;
   const ownerTipoBaseRef = useRef(ownerTipoBase);
   ownerTipoBaseRef.current = ownerTipoBase;
+  const persistirSnapshotDiaRef = useRef(persistirSnapshotDia);
+  persistirSnapshotDiaRef.current = persistirSnapshotDia;
 
   useFocusEffect(
     useCallback(() => {
@@ -1903,11 +1927,21 @@ export default function LeituraColetasScreen() {
             dataOp,
             subBase
           );
-          if (snap) {
+          const temBasesSessao =
+            basesRef.current.length > 0 &&
+            (basesDataOperacaoRef.current || "").slice(0, 10) === dataOp.slice(0, 10);
+          // Snap do dia com bases: aplica. Snap vazio + lista em memória: preserva UI e re-persiste.
+          if (snap && snap.bases.length > 0) {
             aplicarSnapshotOfflineRef.current(snap);
             setCarregandoBases(false);
             return;
           }
+          if (temBasesSessao) {
+            setCarregandoBases(false);
+            void persistirSnapshotDiaRef.current({ basesLista: basesRef.current });
+            return;
+          }
+          // Sem lista útil (frio / só situação persistida): alerta — não aplicar snap com bases:[].
           Alert.alert(
             "Sem conexão",
             `Carregue a lista de ${ownerTipoBaseRef.current ? "sellers" : "bases"} com internet neste aparelho para bipar offline.`
@@ -2895,7 +2929,15 @@ export default function LeituraColetasScreen() {
         dataOperacao,
         currentUser?.sub_base
       );
-      if (!snapDia && !(await isOnline())) {
+      const temBasesSessao =
+        basesRef.current.length > 0 &&
+        (basesDataOperacaoRef.current || "").slice(0, 10) === dataOperacao.slice(0, 10);
+      const baseOk =
+        !!baseSelecionada &&
+        temBasesSessao &&
+        basesRef.current.some((b) => b.id_base === baseSelecionada.id_base);
+      // Offline: exige snap do dia OU base selecionada na lista carregada neste dataOperacao.
+      if (!(await isOnline()) && !snapDia && !baseOk) {
         scanLocked.current = false;
         Alert.alert(
           "Sem conexão",

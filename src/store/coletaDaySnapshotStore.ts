@@ -37,7 +37,7 @@ type ColetaDaySnapshotState = {
   snapshot: ColetaDaySnapshot | null;
   hydrated: boolean;
   hydrate: () => Promise<void>;
-  saveSnapshot: ( partial: Omit<ColetaDaySnapshot, "version" | "savedAt">) => Promise<void>;
+  saveSnapshot: (partial: Omit<ColetaDaySnapshot, "version" | "savedAt">) => Promise<void>;
   patchEstadoBase: (baseId: number, patch: Partial<ColetaBaseLocalState>) => Promise<void>;
   patchCamposAvulso: (
     contexto: string,
@@ -76,6 +76,18 @@ async function readDisk(): Promise<ColetaDaySnapshot | null> {
   }
 }
 
+/** Serializa gravações no mesmo arquivo (evita bases:[] por corrida). */
+let writeChain: Promise<void> = Promise.resolve();
+
+function enqueueWrite(task: () => Promise<void>): Promise<void> {
+  const run = writeChain.then(task, task);
+  writeChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 async function writeDisk(snapshot: ColetaDaySnapshot): Promise<void> {
   await FileSystem.writeAsStringAsync(snapshotPath(), JSON.stringify(snapshot));
 }
@@ -85,78 +97,101 @@ export const useColetaDaySnapshotStore = create<ColetaDaySnapshotState>((set, ge
   hydrated: false,
 
   hydrate: async () => {
-    const snap = await readDisk();
-    set({ snapshot: snap, hydrated: true });
+    // Espera a fila (incl. clear) para não reler disco antes do delete do logout.
+    await enqueueWrite(async () => {
+      const fromDisk = await readDisk();
+      const mem = get().snapshot;
+      if (fromDisk) {
+        set({ snapshot: fromDisk, hydrated: true });
+      } else if (mem) {
+        // Disco illegível/ausente: não zerar snapshot válido em memória.
+        // Após clear()/logout a memória já é null — permanece null.
+        set({ hydrated: true });
+      } else {
+        set({ snapshot: null, hydrated: true });
+      }
+    });
   },
 
   saveSnapshot: async (partial) => {
-    const prev = get().snapshot;
-    const sameDay = prev?.dataOperacao === partial.dataOperacao;
-    const next: ColetaDaySnapshot = {
-      version: SNAPSHOT_VERSION,
-      dataOperacao: partial.dataOperacao,
-      subBase: partial.subBase,
-      savedAt: new Date().toISOString(),
-      config: partial.config,
-      bases: partial.bases,
-      situacaoItens: partial.situacaoItens,
-      estadoPorBaseId: {
-        ...(sameDay ? prev.estadoPorBaseId : {}),
-        ...partial.estadoPorBaseId,
-      },
-      camposAvulsoPorContexto:
-        partial.camposAvulsoPorContexto !== undefined
-          ? partial.camposAvulsoPorContexto
-          : sameDay
-            ? prev?.camposAvulsoPorContexto
-            : undefined,
-    };
-    await writeDisk(next);
-    set({ snapshot: next, hydrated: true });
+    await enqueueWrite(async () => {
+      // Re-lê memória no início do job: fila pode ter aplicado patch/save anterior.
+      const prev = get().snapshot;
+      const sameDay =
+        prev?.dataOperacao === partial.dataOperacao &&
+        String(prev?.subBase || "").trim() === String(partial.subBase || "").trim();
+      const next: ColetaDaySnapshot = {
+        version: SNAPSHOT_VERSION,
+        dataOperacao: partial.dataOperacao,
+        subBase: partial.subBase,
+        savedAt: new Date().toISOString(),
+        config: partial.config,
+        bases: partial.bases,
+        situacaoItens: partial.situacaoItens,
+        estadoPorBaseId: {
+          ...(sameDay ? prev?.estadoPorBaseId || {} : {}),
+          ...partial.estadoPorBaseId,
+        },
+        camposAvulsoPorContexto:
+          partial.camposAvulsoPorContexto !== undefined
+            ? partial.camposAvulsoPorContexto
+            : sameDay
+              ? prev?.camposAvulsoPorContexto
+              : undefined,
+      };
+      await writeDisk(next);
+      set({ snapshot: next, hydrated: true });
+    });
   },
 
   patchEstadoBase: async (baseId, patch) => {
-    const current = get().snapshot;
-    if (!current) return;
-    const prev = current.estadoPorBaseId[baseId] || emptyBaseLocalState();
-    const nextEstado = { ...prev, ...patch };
-    if (patch.totaisLocais) {
-      nextEstado.totaisLocais = { ...prev.totaisLocais, ...patch.totaisLocais };
-    }
-    const next: ColetaDaySnapshot = {
-      ...current,
-      savedAt: new Date().toISOString(),
-      estadoPorBaseId: {
-        ...current.estadoPorBaseId,
-        [baseId]: nextEstado,
-      },
-    };
-    await writeDisk(next);
-    set({ snapshot: next });
+    await enqueueWrite(async () => {
+      const current = get().snapshot;
+      if (!current) return;
+      const prev = current.estadoPorBaseId[baseId] || emptyBaseLocalState();
+      const nextEstado = { ...prev, ...patch };
+      if (patch.totaisLocais) {
+        nextEstado.totaisLocais = { ...prev.totaisLocais, ...patch.totaisLocais };
+      }
+      const next: ColetaDaySnapshot = {
+        ...current,
+        savedAt: new Date().toISOString(),
+        estadoPorBaseId: {
+          ...current.estadoPorBaseId,
+          [baseId]: nextEstado,
+        },
+      };
+      await writeDisk(next);
+      set({ snapshot: next });
+    });
   },
 
   patchCamposAvulso: async (contexto, campos) => {
-    const current = get().snapshot;
-    if (!current) return;
-    const next: ColetaDaySnapshot = {
-      ...current,
-      savedAt: new Date().toISOString(),
-      camposAvulsoPorContexto: {
-        ...(current.camposAvulsoPorContexto || {}),
-        [contexto]: campos,
-      },
-    };
-    await writeDisk(next);
-    set({ snapshot: next });
+    await enqueueWrite(async () => {
+      const current = get().snapshot;
+      if (!current) return;
+      const next: ColetaDaySnapshot = {
+        ...current,
+        savedAt: new Date().toISOString(),
+        camposAvulsoPorContexto: {
+          ...(current.camposAvulsoPorContexto || {}),
+          [contexto]: campos,
+        },
+      };
+      await writeDisk(next);
+      set({ snapshot: next });
+    });
   },
 
   clear: async () => {
-    try {
-      await FileSystem.deleteAsync(snapshotPath(), { idempotent: true });
-    } catch {
-      /* ignore */
-    }
-    set({ snapshot: null });
+    await enqueueWrite(async () => {
+      try {
+        await FileSystem.deleteAsync(snapshotPath(), { idempotent: true });
+      } catch {
+        /* ignore */
+      }
+      set({ snapshot: null });
+    });
   },
 }));
 
