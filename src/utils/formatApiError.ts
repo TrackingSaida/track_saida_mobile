@@ -53,10 +53,27 @@ export function parseApiDetailObject(detail: unknown): Record<string, unknown> |
   return tryParse(jsonish);
 }
 
+/** Detecta HTML de proxy/WAF (ex.: Cloudflare "Just a moment...") no corpo da resposta. */
+function looksLikeHtmlErrorBody(msg: string): boolean {
+  const raw = (msg || "").trim();
+  if (!raw) return false;
+  const lower = raw.slice(0, 800).toLowerCase();
+  return (
+    lower.startsWith("<!doctype html") ||
+    lower.startsWith("<html") ||
+    lower.includes("<title>just a moment") ||
+    lower.includes("challenges.cloudflare.com") ||
+    (lower.includes("<html") && lower.includes("cloudflare"))
+  );
+}
+
 /** Traduz erros técnicos de rede/timeout para PT-BR acionável. */
 function humanizeTechnicalMessage(msg: string, fallback: string): string {
   const raw = (msg || "").trim();
   if (!raw || raw === "[object Object]") return fallback;
+  if (looksLikeHtmlErrorBody(raw)) {
+    return "Não foi possível conectar ao servidor. Verifique a internet e tente novamente.";
+  }
   const lower = raw.toLowerCase();
   if (lower === "network error" || lower.includes("network error")) {
     return "A conexão falhou. Tente novamente.";

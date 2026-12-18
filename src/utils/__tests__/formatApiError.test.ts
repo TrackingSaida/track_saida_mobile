@@ -42,3 +42,19 @@ test("formatApiError traduz timeout genérico", () => {
     "A operação demorou demais. Tente novamente."
   );
 });
+
+test("formatApiError não mostra HTML do Cloudflare no alerta", () => {
+  const err = {
+    isAxiosError: true,
+    response: {
+      status: 403,
+      data: `<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title>
+<meta http-equiv="content-security-policy" content="script-src challenges.cloudflare.com"></head><body></body></html>`,
+    },
+    message: "Request failed with status code 403",
+  };
+  assert.equal(
+    formatApiError(err, "Falha ao entrar."),
+    "Não foi possível conectar ao servidor. Verifique a internet e tente novamente."
+  );
+});
