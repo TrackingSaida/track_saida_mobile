@@ -8,16 +8,19 @@ import {
   isResumeWorthyDraft,
   mergePendingCaptureUri,
   mergePendingCaptureUriForScope,
+  normalizePictureSize,
   parseAvulsoSource,
   parseTipoDocumento,
   pendingCaptureMatchesScope,
   pickComprovantePictureSize,
   pickLatestResumeItem,
+  pictureSizeMaxEdge,
   PHOTO_DRAFT_MAX_AGE_MS,
   PICTURE_SIZE_MIN_WIDTH,
   PREPARE_MAX_WIDTH,
   resumeCopyForKind,
   shouldSkipImageResize,
+  shouldSkipPrepareResize,
   SKIP_RESIZE_MAX_BYTES,
   toResumeItem,
   type AvulsoPhotoDraft,
@@ -35,6 +38,40 @@ check("shouldSkipImageResize abaixo do limite", () => {
   assert.equal(shouldSkipImageResize(SKIP_RESIZE_MAX_BYTES + 1), false);
   assert.equal(shouldSkipImageResize(0), false);
   assert.equal(shouldSkipImageResize(undefined), false);
+});
+
+check("shouldSkipPrepareResize só confia na largura quando sizeTrusted", () => {
+  assert.equal(
+    shouldSkipPrepareResize({ captureMaxEdge: 1280, sizeBytes: 900_000, sizeTrusted: true }),
+    true
+  );
+  assert.equal(
+    shouldSkipPrepareResize({ captureMaxEdge: 960, sizeBytes: 900_000, sizeTrusted: true }),
+    true
+  );
+  assert.equal(
+    shouldSkipPrepareResize({ captureMaxEdge: 1920, sizeBytes: 100_000, sizeTrusted: true }),
+    false
+  );
+  assert.equal(
+    shouldSkipPrepareResize({ captureMaxEdge: 1280, sizeBytes: 900_000, sizeTrusted: false }),
+    false
+  );
+  assert.equal(shouldSkipPrepareResize({ captureMaxEdge: 1280, sizeBytes: 900_000 }), false);
+  assert.equal(shouldSkipPrepareResize({ sizeBytes: 120_000 }), true);
+  assert.equal(shouldSkipPrepareResize({ sizeBytes: SKIP_RESIZE_MAX_BYTES + 1 }), false);
+  assert.equal(shouldSkipPrepareResize({ captureMaxEdge: null, sizeBytes: 120_000 }), true);
+});
+
+check("normalizePictureSize e pictureSizeMaxEdge", () => {
+  assert.equal(normalizePictureSize("1280x720"), "1280x720");
+  assert.equal(normalizePictureSize("1280*720"), "1280x720");
+  assert.equal(normalizePictureSize("1280X720"), "1280x720");
+  assert.equal(normalizePictureSize("invalid"), null);
+  assert.equal(pictureSizeMaxEdge("1280x720"), 1280);
+  assert.equal(pictureSizeMaxEdge("720x1280"), 1280);
+  assert.equal(pictureSizeMaxEdge("1920x1080"), 1920);
+  assert.equal(pictureSizeMaxEdge("High"), null);
 });
 
 check("isResumeWorthyDraft exige foto e rascunho fresco", () => {
@@ -144,7 +181,7 @@ check("parse helpers", () => {
   assert.equal(isDraftFresh(Date.now()), true);
 });
 
-check("pickComprovantePictureSize escolhe perto de 1280", () => {
+check("pickComprovantePictureSize escolhe perto de 1280 e normaliza", () => {
   assert.equal(pickComprovantePictureSize([]), null);
   assert.equal(pickComprovantePictureSize(["invalid"]), null);
   assert.equal(
@@ -160,7 +197,11 @@ check("pickComprovantePictureSize escolhe perto de 1280", () => {
     pickComprovantePictureSize(["640x480", "800x600"], PREPARE_MAX_WIDTH, PICTURE_SIZE_MIN_WIDTH),
     "800x600"
   );
-  assert.equal(pickComprovantePictureSize(["720*1280", "1080*1920"]), "720*1280");
+  assert.equal(pickComprovantePictureSize(["720*1280", "1080*1920"]), "720x1280");
+  assert.equal(
+    pickComprovantePictureSize(["High", "Photo", "1280x720", "1920x1080"]),
+    "1280x720"
+  );
 });
 
 console.log("photoFlowUtils tests OK");
