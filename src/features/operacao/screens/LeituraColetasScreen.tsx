@@ -1489,27 +1489,27 @@ export default function LeituraColetasScreen() {
         };
         const prev = lastTotaisLocaisRef.current;
         lastTotaisLocaisRef.current = normalizado;
+        const totalSnap = Number(normalizado.total) || 0;
         if (prev) {
           const dShopee = normalizado.shopee - (Number(prev.shopee) || 0);
           const dMl = normalizado.mercado_livre - (Number(prev.mercado_livre) || 0);
           const dAvulso = normalizado.avulso - (Number(prev.avulso) || 0);
           if (dShopee || dMl || dAvulso) {
-            const aplicarDelta = (atual: TotaisColetaBase): TotaisColetaBase => {
-              const shopee = Math.max(0, (Number(atual.shopee) || 0) + dShopee);
-              const mercado_livre = Math.max(0, (Number(atual.mercado_livre) || 0) + dMl);
-              const avulso = Math.max(0, (Number(atual.avulso) || 0) + dAvulso);
-              return { shopee, mercado_livre, avulso, total: shopee + mercado_livre + avulso };
-            };
-            // Rollback/descarte (já coletado, QR-only, descarte): sessão + Resumo acompanham o snapshot.
-            setTotaisSessao(aplicarDelta);
-            setTotaisColeta(aplicarDelta);
+            // Rollback/descarte: aplica o snapshot de forma absoluta (não só delta),
+            // para sessão e resumo não ficarem acima do que restou na outbox.
+            setTotaisSessao(normalizado);
+            setTotaisColeta(normalizado);
           }
         } else {
-          // Sem espelho: sobe o dia se o snapshot tiver mais; se zerou no sync, zera a sessão.
-          if ((Number(normalizado.total) || 0) <= 0) {
+          // Sem espelho (ex.: descarte com tela reaberta na mesma base): snapshot absoluto.
+          // maxTotaisColeta aqui preservaria contador fantasma após zerar a outbox.
+          if (totalSnap <= 0) {
             setTotaisSessao(TOTAIS_VAZIOS);
+            setTotaisColeta(TOTAIS_VAZIOS);
+          } else {
+            setTotaisSessao(normalizado);
+            setTotaisColeta(normalizado);
           }
-          setTotaisColeta((atual) => maxTotaisColeta(atual, normalizado));
         }
       }
       const feedback = useColetaTransferPendingStore.getState().consumeFeedback();
@@ -1552,8 +1552,22 @@ export default function LeituraColetasScreen() {
       if (!prev.has(discarded.codigo)) return prev;
       const next = new Set(prev);
       next.delete(discarded.codigo);
+      if (next.size === 0) {
+        const snapTotal =
+          Number(
+            useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId]
+              ?.totaisLocais?.total
+          ) || 0;
+        if (snapTotal <= 0) {
+          setTotaisSessao(TOTAIS_VAZIOS);
+          setTotaisColeta(TOTAIS_VAZIOS);
+        }
+      }
       return next;
     });
+    setUltimaLeitura((atual) =>
+      atual && atual.codigo === discarded.codigo ? null : atual
+    );
   }, [baseSelecionada?.id_base, leituraDescartadaEpoch]);
 
   React.useEffect(() => {
