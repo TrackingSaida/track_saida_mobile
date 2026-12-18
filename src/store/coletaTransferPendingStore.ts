@@ -35,8 +35,8 @@ type State = {
   totaisEpoch: number;
   lastTotaisBaseId: number | null;
   lastFeedback: ColetaConflictFeedback | null;
-  /** Código removido da outbox por descarte manual — limpa sessão de bip. */
-  lastLeituraDescartada: { baseId: number; codigo: string } | null;
+  /** Códigos removidos da outbox por descarte — limpa sessão de bip (fila, não só o último). */
+  pendingLeiturasDescartadas: Array<{ baseId: number; codigo: string }>;
   leituraDescartadaEpoch: number;
   /** Finalizar falhou no sync — UI desfaz status "coletado" otimista. */
   lastFinalizarRevertido: { baseId: number; mensagem?: string } | null;
@@ -50,7 +50,7 @@ type State = {
   setFeedback: (feedback: ColetaConflictFeedback | null) => void;
   consumeFeedback: () => ColetaConflictFeedback | null;
   notifyLeituraDescartada: (baseId: number, codigo: string) => void;
-  consumeLeituraDescartada: () => { baseId: number; codigo: string } | null;
+  consumeLeiturasDescartadas: () => Array<{ baseId: number; codigo: string }>;
   notifyFinalizarRevertido: (baseId: number, mensagem?: string) => void;
   consumeFinalizarRevertido: () => { baseId: number; mensagem?: string } | null;
 };
@@ -91,7 +91,7 @@ export const useColetaTransferPendingStore = create<State>((set, get) => ({
   totaisEpoch: 0,
   lastTotaisBaseId: null,
   lastFeedback: null,
-  lastLeituraDescartada: null,
+  pendingLeiturasDescartadas: [],
   leituraDescartadaEpoch: 0,
   lastFinalizarRevertido: null,
   finalizarRevertidoEpoch: 0,
@@ -154,14 +154,17 @@ export const useColetaTransferPendingStore = create<State>((set, get) => ({
     const code = codigo.trim().toUpperCase();
     if (!baseId || !code) return;
     set((s) => ({
-      lastLeituraDescartada: { baseId, codigo: code },
+      pendingLeiturasDescartadas: [
+        ...s.pendingLeiturasDescartadas,
+        { baseId, codigo: code },
+      ],
       leituraDescartadaEpoch: s.leituraDescartadaEpoch + 1,
     }));
   },
 
-  consumeLeituraDescartada: () => {
-    const current = get().lastLeituraDescartada;
-    if (current) set({ lastLeituraDescartada: null });
+  consumeLeiturasDescartadas: () => {
+    const current = get().pendingLeiturasDescartadas;
+    if (current.length) set({ pendingLeiturasDescartadas: [] });
     return current;
   },
 

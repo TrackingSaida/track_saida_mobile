@@ -107,21 +107,31 @@ export default function AvisosScreen({ navigation }: Props) {
     () =>
       StyleSheet.create({
         container: { flex: 1, backgroundColor: colors.background },
-        headerActions: {
-          flexDirection: "column",
-          alignItems: "flex-end",
-          gap: 2,
+        actionsBar: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingHorizontal: space.md,
+          paddingTop: space.sm,
+          paddingBottom: space.xs,
         },
-        headerAction: {
-          paddingVertical: 2,
-          paddingHorizontal: 2,
+        actionPill: {
+          minHeight: 36,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor: colors.inputBorder,
+          backgroundColor: colors.inputBackground,
+          paddingHorizontal: 12,
+          paddingVertical: 6,
+          alignItems: "center",
+          justifyContent: "center",
         },
-        headerActionText: {
-          fontSize: 12,
-          fontWeight: "700",
-          color: colors.primary,
+        actionPillText: {
+          fontSize: 13,
+          fontWeight: "600",
+          color: colors.text,
         },
-        headerActionDisabled: {
+        actionPillDisabled: {
           opacity: 0.45,
         },
         card: {
@@ -291,39 +301,35 @@ export default function AvisosScreen({ navigation }: Props) {
     Alert.alert(item.titulo, item.mensagem);
   };
 
-  const headerActions =
-    hasItems || hasUnread ? (
-      <View style={styles.headerActions}>
-        {hasUnread ? (
-          <TouchableOpacity
-            style={[styles.headerAction, busyAction && styles.headerActionDisabled]}
-            onPress={onMarcarTodas}
-            disabled={busyAction}
-            accessibilityLabel="Marcar todas como lidas"
-          >
-            <Text style={styles.headerActionText}>Marcar todas</Text>
-          </TouchableOpacity>
-        ) : null}
-        {hasItems ? (
-          <TouchableOpacity
-            style={[styles.headerAction, busyAction && styles.headerActionDisabled]}
-            onPress={onLimpar}
-            disabled={busyAction}
-            accessibilityLabel="Limpar avisos"
-          >
-            <Text style={styles.headerActionText}>Limpar</Text>
-          </TouchableOpacity>
-        ) : null}
-      </View>
-    ) : null;
+  const showActionsBar = hasItems || hasUnread;
 
   return (
     <View style={styles.container}>
-      <ScreenHeaderBar
-        title="Avisos"
-        onBack={() => navigation.goBack()}
-        rightElement={headerActions}
-      />
+      <ScreenHeaderBar title="Avisos" onBack={() => navigation.goBack()} />
+      {showActionsBar ? (
+        <View style={styles.actionsBar}>
+          {hasUnread ? (
+            <TouchableOpacity
+              style={[styles.actionPill, busyAction && styles.actionPillDisabled]}
+              onPress={onMarcarTodas}
+              disabled={busyAction}
+              accessibilityLabel="Marcar todas como lidas"
+            >
+              <Text style={styles.actionPillText}>Marcar todas</Text>
+            </TouchableOpacity>
+          ) : null}
+          {hasItems ? (
+            <TouchableOpacity
+              style={[styles.actionPill, busyAction && styles.actionPillDisabled]}
+              onPress={onLimpar}
+              disabled={busyAction}
+              accessibilityLabel="Limpar avisos"
+            >
+              <Text style={styles.actionPillText}>Limpar</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
       {loading ? (
         <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
       ) : (

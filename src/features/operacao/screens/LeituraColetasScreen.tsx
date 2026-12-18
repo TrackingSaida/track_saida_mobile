@@ -1489,6 +1489,7 @@ export default function LeituraColetasScreen() {
         };
         const prev = lastTotaisLocaisRef.current;
         lastTotaisLocaisRef.current = normalizado;
+        const totalSnap = Number(normalizado.total) || 0;
         if (prev) {
           const dShopee = normalizado.shopee - (Number(prev.shopee) || 0);
           const dMl = normalizado.mercado_livre - (Number(prev.mercado_livre) || 0);
@@ -1500,16 +1501,27 @@ export default function LeituraColetasScreen() {
               const avulso = Math.max(0, (Number(atual.avulso) || 0) + dAvulso);
               return { shopee, mercado_livre, avulso, total: shopee + mercado_livre + avulso };
             };
-            // Rollback/descarte (já coletado, QR-only, descarte): sessão + Resumo acompanham o snapshot.
+            // Rollback/descarte com espelho: sessão + resumo acompanham o delta do snapshot.
             setTotaisSessao(aplicarDelta);
             setTotaisColeta(aplicarDelta);
           }
         } else {
-          // Sem espelho: sobe o dia se o snapshot tiver mais; se zerou no sync, zera a sessão.
-          if ((Number(normalizado.total) || 0) <= 0) {
-            setTotaisSessao(TOTAIS_VAZIOS);
-          }
-          setTotaisColeta((atual) => maxTotaisColeta(atual, normalizado));
+          // Sem espelho (descarte com tela reaberta na mesma base):
+          // sessão = snapshot local; dia = situação/servidor ∪ locais (sem preservar fantasma em `atual`).
+          setTotaisSessao(totalSnap <= 0 ? TOTAIS_VAZIOS : normalizado);
+          const situacao =
+            situacaoPorBaseId[bumpedBaseId] ||
+            Object.values(situacaoPorNome).find((s) => s.base_id === bumpedBaseId);
+          const baselineSituacao =
+            situacao != null
+              ? {
+                  total: Number(situacao.total) || 0,
+                  shopee: Number(situacao.shopee) || 0,
+                  mercado_livre: Number(situacao.mercado_livre) || 0,
+                  avulso: Number(situacao.avulso) || 0,
+                }
+              : null;
+          setTotaisColeta(maxTotaisColeta(baselineSituacao, normalizado));
         }
       }
       const feedback = useColetaTransferPendingStore.getState().consumeFeedback();
@@ -1527,6 +1539,8 @@ export default function LeituraColetasScreen() {
     maxTotaisColeta,
     pintarColetadaSeFinalizarOk,
     pushFeedback,
+    situacaoPorBaseId,
+    situacaoPorNome,
     transferLastTotaisBaseId,
     transferTotaisEpoch,
   ]);
@@ -1544,16 +1558,29 @@ export default function LeituraColetasScreen() {
   }, [outboxFinalizarFingerprint, pintarColetadaSeFinalizarOk]);
 
   React.useEffect(() => {
-    const discarded = useColetaTransferPendingStore.getState().consumeLeituraDescartada();
-    if (!discarded) return;
+    const discardedList = useColetaTransferPendingStore.getState().consumeLeiturasDescartadas();
+    if (!discardedList.length) return;
     const baseId = baseSelecionada?.id_base;
-    if (!baseId || discarded.baseId !== baseId) return;
+    if (!baseId) return;
+    const daBase = discardedList.filter((d) => d.baseId === baseId);
+    if (!daBase.length) return;
+    const codigos = new Set(daBase.map((d) => d.codigo));
     setCodigosSessao((prev) => {
-      if (!prev.has(discarded.codigo)) return prev;
+      let changed = false;
       const next = new Set(prev);
-      next.delete(discarded.codigo);
+      for (const codigo of codigos) {
+        if (next.delete(codigo)) changed = true;
+      }
+      if (!changed) return prev;
+      if (next.size === 0) {
+        // Só zera contador da sessão; o dia (totaisColeta) vem do resumo/situação ∪ locais.
+        setTotaisSessao(TOTAIS_VAZIOS);
+      }
       return next;
     });
+    setUltimaLeitura((atual) =>
+      atual && codigos.has(atual.codigo) ? null : atual
+    );
   }, [baseSelecionada?.id_base, leituraDescartadaEpoch]);
 
   React.useEffect(() => {
