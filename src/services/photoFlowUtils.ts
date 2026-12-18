@@ -6,16 +6,44 @@
 export const PREPARE_MAX_WIDTH = 1280;
 /** Piso para pictureSize: evita captura ilegível se a lista do sensor for escassa. */
 export const PICTURE_SIZE_MIN_WIDTH = 960;
-/** Abaixo disso o JPEG já está pequeno o bastante — evita ImageManipulator (OOM). */
+/** Abaixo disso o JPEG já está pequeno o bastante — evita ImageManipulator (OOM) quando a largura é desconhecida. */
 export const SKIP_RESIZE_MAX_BYTES = 500_000;
 export const CAMERA_HARDWARE_RELEASE_MS = 500;
+/** Tempo máximo para descobrir/aplicar pictureSize antes de liberar o disparo com fallback. */
+export const PICTURE_SIZE_DISCOVERY_TIMEOUT_MS = 2_500;
 /** Timeout shutter → prepare (câmera) ou pick → prepare (galeria). */
 export const PHOTO_PIPELINE_TIMEOUT_MS = 25_000;
 export const PHOTO_DRAFT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 
+const PICTURE_SIZE_RE = /^(\d+)\s*[xX*]\s*(\d+)$/;
+
+/**
+ * Normaliza para `larguraxaltura` com `x` minúsculo (Android Size.parseSize / iOS preset).
+ * Aceita "1280x720", "1280X720", "1280*720". Retorna null se inválido.
+ */
+export function normalizePictureSize(raw: string | null | undefined): string | null {
+  const match = String(raw || "")
+    .trim()
+    .match(PICTURE_SIZE_RE);
+  if (!match) return null;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;
+  return `${a}x${b}`;
+}
+
+/** Maior eixo do pictureSize normalizado; null se a string não for WxH. */
+export function pictureSizeMaxEdge(size: string | null | undefined): number | null {
+  const normalized = normalizePictureSize(size);
+  if (!normalized) return null;
+  const [a, b] = normalized.split("x").map(Number);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;
+  return Math.max(a, b);
+}
+
 /**
  * Escolhe o pictureSize mais próximo de `PREPARE_MAX_WIDTH`, sem ficar abaixo do piso.
- * Formatos aceitos: "1280x720", "1280*720". Retorna null se a lista for inválida.
+ * Formatos aceitos: "1280x720", "1280*720". Retorna sempre normalizado com `x`, ou null.
  */
 export function pickComprovantePictureSize(
   sizes: string[],
@@ -24,20 +52,16 @@ export function pickComprovantePictureSize(
 ): string | null {
   if (!Array.isArray(sizes) || sizes.length === 0) return null;
 
-  type Parsed = { raw: string; width: number; height: number };
+  type Parsed = { normalized: string; width: number; height: number };
   const parsed: Parsed[] = [];
   for (const raw of sizes) {
-    const match = String(raw || "")
-      .trim()
-      .match(/^(\d+)\s*[xX*]\s*(\d+)$/);
-    if (!match) continue;
-    const a = Number(match[1]);
-    const b = Number(match[2]);
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) continue;
+    const normalized = normalizePictureSize(raw);
+    if (!normalized) continue;
+    const [a, b] = normalized.split("x").map(Number);
     // Largura = maior eixo (retrato/paisagem do sensor).
     const width = Math.max(a, b);
     const height = Math.min(a, b);
-    parsed.push({ raw: String(raw).trim(), width, height });
+    parsed.push({ normalized, width, height });
   }
   if (parsed.length === 0) return null;
 
@@ -52,7 +76,7 @@ export function pickComprovantePictureSize(
     return a.width * a.height - b.width * b.height;
   });
 
-  return pool[0]?.raw ?? null;
+  return pool[0]?.normalized ?? null;
 }
 
 export type PhotoPickResult = {
@@ -146,6 +170,29 @@ export type PhotoResumeItem = {
 
 export function shouldSkipImageResize(sizeBytes: number | undefined | null): boolean {
   return typeof sizeBytes === "number" && Number.isFinite(sizeBytes) && sizeBytes > 0 && sizeBytes <= SKIP_RESIZE_MAX_BYTES;
+}
+
+/**
+ * Pula o ImageManipulator quando a largura **confirmada** da captura já é ≤ 1280.
+ * Se a largura for desconhecida ou não confiável (galeria / timeout / fallback),
+ * mantém a rede de 500 KB — não confiar só no pictureSize declarado.
+ */
+export function shouldSkipPrepareResize(opts: {
+  captureMaxEdge?: number | null;
+  sizeBytes?: number | null;
+  /** false/omitido: não usa captureMaxEdge (trata como desconhecida). */
+  sizeTrusted?: boolean | null;
+}): boolean {
+  const edge = opts.captureMaxEdge;
+  if (
+    opts.sizeTrusted === true &&
+    typeof edge === "number" &&
+    Number.isFinite(edge) &&
+    edge > 0
+  ) {
+    return edge <= PREPARE_MAX_WIDTH;
+  }
+  return shouldSkipImageResize(opts.sizeBytes);
 }
 
 export function isDraftFresh(updatedAt: number, now = Date.now()): boolean {
