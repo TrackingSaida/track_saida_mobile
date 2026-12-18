@@ -160,6 +160,12 @@ export interface ConfirmarLeituraResult {
   fluxo_confirmacao_ativo?: boolean;
 }
 
+export interface ItemDiaSessaoAberta {
+  id_saida: number;
+  codigo?: string | null;
+  servico?: string | null;
+}
+
 export interface SessaoAbertaStaff {
   fluxo_confirmacao_ativo: boolean;
   sessao_id?: number | null;
@@ -172,6 +178,8 @@ export interface SessaoAbertaStaff {
   shopee_dia?: number;
   ml_dia?: number;
   avulso_dia?: number;
+  /** Pacotes do dia (alinhados a total_dia) para remoção sem sessão ABERTA. */
+  itens_dia?: ItemDiaSessaoAberta[];
 }
 
 export async function recuperarSessaoAbertaStaff(motoboyId: number): Promise<SessaoAbertaStaff> {

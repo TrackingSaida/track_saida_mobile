@@ -480,6 +480,14 @@ export async function gerarEtiquetaArquivo(body: GerarEtiquetaBody): Promise<Eti
   };
 }
 
+export interface SaidaFotoTipada {
+  key: string;
+  evento?: string | null;
+  tentativa?: number | null;
+  photo_id?: string | null;
+  created_at?: string | null;
+}
+
 export interface SaidaDetailNested {
   id_saida?: number;
   status?: string | null;
@@ -492,6 +500,8 @@ export interface SaidaDetailNested {
   tipo_documento?: string | null;
   numero_documento?: string | null;
   foto_urls?: string[] | null;
+  /** Fotos tipadas (mesmo ordem dos índices do watermark/export). */
+  fotos?: SaidaFotoTipada[] | null;
 }
 
 export interface SaidaDetail {

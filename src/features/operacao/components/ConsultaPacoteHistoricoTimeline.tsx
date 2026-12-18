@@ -30,6 +30,8 @@ type Props = {
   detail: SaidaDetail | null;
   comprovanteUris?: string[];
   comprovanteLoading?: boolean;
+  /** Índice do histórico onde thumbs/spinner devem aparecer (−1 = oculto). */
+  evidenciaHistoricoIndex?: number;
   onVerComprovante?: (index: number) => void;
 };
 
@@ -56,6 +58,7 @@ export default function ConsultaPacoteHistoricoTimeline({
   detail,
   comprovanteUris = [],
   comprovanteLoading,
+  evidenciaHistoricoIndex = -1,
   onVerComprovante,
 }: Props) {
   const colors = useThemeColors();
@@ -189,12 +192,15 @@ export default function ConsultaPacoteHistoricoTimeline({
             isEventoDevolucao(item.evento) && index === lastDevolucaoIndex;
           const recebidoPorEvento = String(item.recebido_por ?? "").trim();
           const obsDevolucao = String(item.observacao_ocorrencia ?? "").trim();
+          const showEvidenciaAqui =
+            evidenciaHistoricoIndex >= 0 && index === evidenciaHistoricoIndex;
           const showComprovante =
-            comprovanteUris.length > 0 &&
-            !comprovanteLoading &&
-            ((isEventoEntrega(item.evento) && index === lastEntregaIndex) ||
-              (isEventoAusencia(item.evento) && index === lastAusenciaIndex) ||
-              (isEventoDevolucao(item.evento) && index === lastDevolucaoIndex));
+            showEvidenciaAqui && comprovanteUris.length > 0 && !comprovanteLoading;
+          const a11yFoto = isEventoDevolucao(item.evento)
+            ? "Foto da devolução"
+            : isEventoAusencia(item.evento)
+              ? "Foto da ocorrência"
+              : "Foto da entrega";
 
           return (
             <View key={key} style={styles.step}>
@@ -249,7 +255,7 @@ export default function ConsultaPacoteHistoricoTimeline({
                   </View>
                 ) : null}
 
-                {comprovanteLoading && showEntregaExtras ? (
+                {comprovanteLoading && showEvidenciaAqui ? (
                   <View style={{ marginTop: 10 }}>
                     <ActivityIndicator size="small" color={colors.primary} />
                   </View>
@@ -263,7 +269,7 @@ export default function ConsultaPacoteHistoricoTimeline({
                         style={styles.thumbWrap}
                         onPress={() => onVerComprovante(photoIndex)}
                         activeOpacity={0.88}
-                        accessibilityLabel={`Ver comprovante ${photoIndex + 1}`}
+                        accessibilityLabel={`${a11yFoto} ${photoIndex + 1}`}
                       >
                         <Image source={{ uri }} style={styles.thumb} resizeMode="cover" />
                       </TouchableOpacity>

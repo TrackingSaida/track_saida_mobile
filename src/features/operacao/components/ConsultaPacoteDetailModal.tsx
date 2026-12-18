@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Image,
   Alert,
+  Share,
   useWindowDimensions,
 } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
@@ -18,15 +19,14 @@ import { useThemeColors } from "../../../theme/colors";
 import {
   arrayBufferToBase64,
   exportComprovante,
-  fetchComprovanteImagesDataUris,
+  fetchComprovanteImagesDataUrisAtIndexes,
 } from "../../entregas/api";
 import type { SaidaDetail, SaidaHistoricoItem } from "../saidasApi";
 import { getAvulsoDetalhe } from "../saidasApi";
 import { coresBadgeServico, statusVisualSaida } from "../utils/operacaoStatusUtils";
 import {
-  findLastHistoricoIndexByKeys,
-  isEventoAusencia,
-  isEventoEntrega,
+  buildShareDetalhePacoteMessage,
+  resolverEvidenciaUltimoEvento,
 } from "../utils/operacaoHistoricoUtils";
 import ConsultaPacoteHistoricoTimeline from "./ConsultaPacoteHistoricoTimeline";
 import ChipTamanhoG from "./ChipTamanhoG";
@@ -98,12 +98,16 @@ export default function ConsultaPacoteDetailModal({
   const categoriaGNome = detail?.is_grande === false ? null : detail?.categoria_g_nome ?? null;
   const mostrarTamanho = podeDefinirTamanho && idSaida != null && !detalheCancelado && !detalheEntregue;
 
-  const precisaComprovante = useMemo(() => {
-    if (!visible || loading || historico.length === 0) return false;
-    const entregaIdx = findLastHistoricoIndexByKeys(historico, isEventoEntrega);
-    const ausenciaIdx = findLastHistoricoIndexByKeys(historico, isEventoAusencia);
-    return entregaIdx >= 0 || ausenciaIdx >= 0;
-  }, [visible, loading, historico]);
+  const evidencia = useMemo(() => {
+    if (!visible || loading || historico.length === 0) return null;
+    const fotos = detail?.detail?.fotos ?? null;
+    return resolverEvidenciaUltimoEvento(historico, fotos);
+  }, [visible, loading, historico, detail?.detail?.fotos]);
+
+  const podeCompartilharComprovante = evidencia != null && evidencia.candidavelHistoricoIndex >= 0;
+  const exportIndexEvidencia = evidencia?.exportIndex ?? 0;
+  const evidenciaHistoricoIndex = evidencia?.evidenciaHistoricoIndex ?? -1;
+  const evidenciaIndexesKey = (evidencia?.globalIndexes ?? []).join(",");
 
   useEffect(() => {
     if (!visible) {
@@ -119,7 +123,10 @@ export default function ConsultaPacoteDetailModal({
       setAvulsoLabel(null);
       return;
     }
-    if (!precisaComprovante || idSaida == null) {
+    const indexes = evidenciaIndexesKey
+      ? evidenciaIndexesKey.split(",").map((n) => Number(n)).filter((n) => n >= 0)
+      : [];
+    if (idSaida == null || indexes.length === 0) {
       setComprovanteUris([]);
       setComprovanteLoading(false);
       return;
@@ -131,7 +138,7 @@ export default function ConsultaPacoteDetailModal({
 
     void (async () => {
       try {
-        const uris = await fetchComprovanteImagesDataUris(idSaida);
+        const uris = await fetchComprovanteImagesDataUrisAtIndexes(idSaida, indexes);
         if (!cancelled && uris.length > 0) {
           setComprovanteUris(uris);
         }
@@ -145,7 +152,7 @@ export default function ConsultaPacoteDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, precisaComprovante, idSaida]);
+  }, [visible, idSaida, evidenciaIndexesKey]);
 
   useEffect(() => {
     if (!visible || idSaida == null) return;
@@ -185,24 +192,38 @@ export default function ConsultaPacoteDetailModal({
   }, [comprovanteUris.length]);
 
   const handleCompartilharComprovante = useCallback(async () => {
-    if (sharingComprovante || idSaida == null || comprovanteUris.length === 0) return;
-    const available = await Sharing.isAvailableAsync();
-    if (!available) {
-      Alert.alert("Indisponível", "Compartilhamento não está disponível neste dispositivo.");
-      return;
-    }
+    if (sharingComprovante || !podeCompartilharComprovante) return;
     setSharingComprovante(true);
     try {
-      const exported = await exportComprovante(idSaida, comprovanteViewerIndex);
-      const base64 = arrayBufferToBase64(exported.buffer);
-      const path = `${FileSystem.cacheDirectory}comprovante-${idSaida}-${comprovanteViewerIndex}.jpg`;
-      await FileSystem.writeAsStringAsync(path, base64, {
-        encoding: FileSystem.EncodingType.Base64,
+      if (idSaida != null && comprovanteUris.length > 0) {
+        const available = await Sharing.isAvailableAsync();
+        if (!available) {
+          Alert.alert("Indisponível", "Compartilhamento não está disponível neste dispositivo.");
+          return;
+        }
+        const exported = await exportComprovante(idSaida, exportIndexEvidencia);
+        const base64 = arrayBufferToBase64(exported.buffer);
+        const path = `${FileSystem.cacheDirectory}comprovante-${idSaida}-${exportIndexEvidencia}.jpg`;
+        await FileSystem.writeAsStringAsync(path, base64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        await Sharing.shareAsync(path, {
+          mimeType: "image/jpeg",
+          dialogTitle: exported.status ? `Comprovante — ${exported.status}` : "Comprovante",
+        });
+        return;
+      }
+
+      const message = buildShareDetalhePacoteMessage({
+        codigo: detail?.codigo,
+        status: detail?.status,
+        servico: detail?.servico,
+        entregador: detail?.entregador,
+        historico,
+        candidavelHistoricoIndex: evidencia?.candidavelHistoricoIndex ?? -1,
+        nomeRecebedor: detail?.detail?.nome_recebedor,
       });
-      await Sharing.shareAsync(path, {
-        mimeType: "image/jpeg",
-        dialogTitle: exported.status ? `Comprovante — ${exported.status}` : "Comprovante",
-      });
+      await Share.share({ message });
     } catch {
       Alert.alert("Erro", "Não foi possível compartilhar o comprovante.");
     } finally {
@@ -210,8 +231,12 @@ export default function ConsultaPacoteDetailModal({
     }
   }, [
     comprovanteUris.length,
-    comprovanteViewerIndex,
+    detail,
+    evidencia?.candidavelHistoricoIndex,
+    exportIndexEvidencia,
+    historico,
     idSaida,
+    podeCompartilharComprovante,
     sharingComprovante,
   ]);
 
@@ -387,6 +412,7 @@ export default function ConsultaPacoteDetailModal({
                   detail={detail}
                   comprovanteUris={comprovanteUris}
                   comprovanteLoading={comprovanteLoading}
+                  evidenciaHistoricoIndex={evidenciaHistoricoIndex}
                   onVerComprovante={comprovanteUris.length ? handleVerComprovante : undefined}
                 />
 
@@ -417,7 +443,7 @@ export default function ConsultaPacoteDetailModal({
                   </TouchableOpacity>
                 ) : null}
 
-                {comprovanteUris.length > 0 ? (
+                {podeCompartilharComprovante ? (
                   <TouchableOpacity
                     style={[styles.actionBtn, styles.actionOutline]}
                     onPress={() => void handleCompartilharComprovante()}

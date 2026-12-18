@@ -710,6 +710,21 @@ export async function fetchComprovanteImagesDataUris(idSaida: number): Promise<s
   return results.filter((uri): uri is string => !!uri);
 }
 
+/** Baixa só os índices pedidos (ex.: fotos do último evento). */
+export async function fetchComprovanteImagesDataUrisAtIndexes(
+  idSaida: number,
+  indexes: number[]
+): Promise<string[]> {
+  const unique = [...new Set(indexes.map((i) => Number(i)).filter((i) => i >= 0))].sort(
+    (a, b) => a - b
+  );
+  if (unique.length === 0) return [];
+  const results = await Promise.all(
+    unique.map((index) => fetchComprovanteImageDataUriAtIndex(idSaida, index))
+  );
+  return results.filter((uri): uri is string => !!uri);
+}
+
 /** Baixa o JPEG com watermark via axios (auth) e retorna data URI para <Image>. */
 export async function fetchComprovanteImageDataUri(idSaida: number): Promise<string | null> {
   const images = await fetchComprovanteImagesDataUris(idSaida);
