@@ -1524,7 +1524,6 @@ export default function LeituraColetasScreen() {
     pintarColetadaSeFinalizarOk(bumpedBaseId);
   }, [
     baseSelecionada?.id_base,
-    maxTotaisColeta,
     pintarColetadaSeFinalizarOk,
     pushFeedback,
     transferLastTotaisBaseId,
