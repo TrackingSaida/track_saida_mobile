@@ -29,3 +29,16 @@ test("formatApiError usa fallback quando detail não tem mensagem", () => {
   };
   assert.equal(formatApiError(err, "Código não encontrado ou erro ao processar."), "Código não encontrado ou erro ao processar.");
 });
+
+test("formatApiError traduz Network Error", () => {
+  const err = new Error("Network Error");
+  assert.equal(formatApiError(err, "Falha ao confirmar."), "A conexão falhou. Tente novamente.");
+});
+
+test("formatApiError traduz timeout genérico", () => {
+  const err = new Error("timeout of 45000ms exceeded");
+  assert.equal(
+    formatApiError(err, "Falha ao confirmar."),
+    "A operação demorou demais. Tente novamente."
+  );
+});

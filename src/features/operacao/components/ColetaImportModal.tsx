@@ -102,6 +102,8 @@ export default function ColetaImportModal({
   const [previewFiltro, setPreviewFiltro] = useState<PreviewFiltro>("todas");
   const [analyzeProgress, setAnalyzeProgress] = useState("");
   const [analyzePct, setAnalyzePct] = useState(0);
+  const [confirmProgress, setConfirmProgress] = useState("");
+  const [confirmPct, setConfirmPct] = useState(0);
   const [resultHeadline, setResultHeadline] = useState("");
   const [resultTotais, setResultTotais] = useState("");
   const [resultStatusLabel, setResultStatusLabel] = useState("");
@@ -123,6 +125,8 @@ export default function ColetaImportModal({
     setPreviewFiltro("todas");
     setAnalyzeProgress("");
     setAnalyzePct(0);
+    setConfirmProgress("");
+    setConfirmPct(0);
     setResultHeadline("");
     setResultTotais("");
     setResultStatusLabel("");
@@ -260,6 +264,8 @@ export default function ColetaImportModal({
   const confirmar = async () => {
     if (!preview) return;
     setBusy(true);
+    setConfirmProgress("Preparando…");
+    setConfirmPct(0);
     try {
       const linhas = (preview.linhas || []).filter((l) =>
         ["importar", "adotar"].includes(String(l.acao || ""))
@@ -268,6 +274,16 @@ export default function ColetaImportModal({
         base: baseNome,
         dataOperacao,
         linhas,
+        onProgress: (done, total) => {
+          if (total > 0) {
+            setConfirmProgress(`${done}/${total}`);
+            setConfirmPct((prev) =>
+              Math.max(prev, Math.min(100, Math.round((done / total) * 100)))
+            );
+          } else {
+            setConfirmProgress("Gravando…");
+          }
+        },
       });
       const inseridos = Number(data.inseridos || 0);
       const adotados = Number(data.adotados || 0);
@@ -296,13 +312,21 @@ export default function ColetaImportModal({
       setGeoFail(0);
       setGeoProgress(geoIds.length ? `0/${geoIds.length}` : "");
       setGeoDoneMsg("");
+      setPreview(null);
       setStep("result");
       setBusy(false);
+      setConfirmProgress("");
+      setConfirmPct(0);
       onDone(data);
       await geocodeLotes(geoIds);
     } catch (err) {
-      Alert.alert("Confirmação", formatApiError(err, "Falha ao confirmar."));
+      Alert.alert(
+        "Confirmação",
+        formatApiError(err, "Falha ao confirmar a importação. Tente novamente.")
+      );
       setBusy(false);
+      setConfirmProgress("");
+      setConfirmPct(0);
     }
   };
 
@@ -625,6 +649,14 @@ export default function ColetaImportModal({
               />
 
               <View style={styles.actions}>
+                {busy && confirmProgress ? (
+                  <View style={styles.analyzeBox}>
+                    <Text style={styles.sub}>Gravando… {confirmProgress}</Text>
+                    <View style={styles.analyzeBarTrack}>
+                      <View style={[styles.analyzeBarFill, { width: `${confirmPct}%` }]} />
+                    </View>
+                  </View>
+                ) : null}
                 <TouchableOpacity
                   style={[
                     styles.btnPrimary,

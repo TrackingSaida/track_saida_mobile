@@ -53,6 +53,27 @@ export function parseApiDetailObject(detail: unknown): Record<string, unknown> |
   return tryParse(jsonish);
 }
 
+/** Traduz erros técnicos de rede/timeout para PT-BR acionável. */
+function humanizeTechnicalMessage(msg: string, fallback: string): string {
+  const raw = (msg || "").trim();
+  if (!raw || raw === "[object Object]") return fallback;
+  const lower = raw.toLowerCase();
+  if (lower === "network error" || lower.includes("network error")) {
+    return "A conexão falhou. Tente novamente.";
+  }
+  if (
+    lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("exceeded")
+  ) {
+    return "A operação demorou demais. Tente novamente.";
+  }
+  if (lower.includes("econnaborted") || lower.includes("failed to fetch")) {
+    return "A conexão falhou. Tente novamente.";
+  }
+  return raw;
+}
+
 /**
  * Extrai mensagem legível de erros Axios / Error genérico (evita "[object Object]" no Alert).
  */
@@ -78,12 +99,21 @@ export function formatApiError(err: unknown, fallback: string): string {
         out = rec.message.trim();
       }
     }
+    if (!out) {
+      const code = String(err.code || "").toUpperCase();
+      const msg = String(err.message || "").trim();
+      if (code === "ECONNABORTED" || /timeout/i.test(msg)) {
+        return "A operação demorou demais. Tente novamente.";
+      }
+      if (!err.response && msg) {
+        return humanizeTechnicalMessage(msg, fallback);
+      }
+    }
   }
 
   if (!out && err instanceof Error && err.message.trim()) {
     out = err.message.trim();
   }
 
-  if (!out || out === "[object Object]") return fallback;
-  return out;
+  return humanizeTechnicalMessage(out, fallback);
 }
