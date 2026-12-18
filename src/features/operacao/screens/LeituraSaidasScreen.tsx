@@ -82,6 +82,12 @@ type SessaoServidorLeitura = {
   erro: string | null;
 };
 
+type ItemDiaRemovivel = {
+  id_saida: number;
+  codigo: string;
+  servico?: string | null;
+};
+
 const SESSAO_SERVIDOR_VAZIA: SessaoServidorLeitura = {
   id: null,
   versao: null,
@@ -161,6 +167,28 @@ interface LeituraSaidaItem {
 function textoCodigoLeitura(item: Pick<LeituraSaidaItem, "codigo" | "codigoExibicao">): string {
   const exibicao = String(item.codigoExibicao || "").trim();
   return exibicao || item.codigo;
+}
+
+type ItemListaRemovivelHoje = {
+  id_saida: number;
+  codigo: string;
+  servico?: string | null;
+  statusLabel: string;
+};
+
+/** União por id_saida; fontes posteriores sobrescrevem (labels locais preferidos). */
+function unirItensRemoviveisHoje(
+  ...fontes: ItemListaRemovivelHoje[][]
+): ItemListaRemovivelHoje[] {
+  const mapa = new Map<number, ItemListaRemovivelHoje>();
+  for (const fonte of fontes) {
+    for (const item of fonte) {
+      const id = Number(item.id_saida) || 0;
+      if (id <= 0) continue;
+      mapa.set(id, { ...item, id_saida: id });
+    }
+  }
+  return Array.from(mapa.values());
 }
 
 interface FeedbackVisual {
@@ -405,6 +433,8 @@ export default function LeituraSaidasScreen() {
   const [sessaoFinalizadaSnap, setSessaoFinalizadaSnap] = useState<SessaoResumoSnapshot | null>(
     null
   );
+  /** Pacotes do dia vindos da API (mesmo quando não há sessão ABERTA). */
+  const [itensDiaRemoviveis, setItensDiaRemoviveis] = useState<ItemDiaRemovivel[]>([]);
 
   const scanLocked = useRef(false);
   const suppressAutoCameraRef = useRef(false);
@@ -1067,10 +1097,40 @@ export default function LeituraSaidasScreen() {
     [leiturasDoMotoboy]
   );
 
-  const totalLeiturasRemoviveis =
-    leiturasRemoviveis.length > 0
-      ? leiturasRemoviveis.length
-      : Math.max(0, Number(sessaoServidor.total) || 0);
+  const snapLeiturasRemoviveis = useMemo(
+    () =>
+      (sessaoFinalizadaSnap?.itens ?? []).filter(
+        (l) =>
+          Number(l.id_saida) > 0 &&
+          (l.status === "sucesso" || l.status === "alterado")
+      ),
+    [sessaoFinalizadaSnap]
+  );
+
+  // União do dia: itens_dia ∪ snap ∪ locais (labels locais preferidos).
+  const itensRemoviveisHoje = useMemo(() => {
+    const itemsDia: ItemListaRemovivelHoje[] = itensDiaRemoviveis.map((item) => ({
+      id_saida: item.id_saida,
+      codigo: item.codigo || `#${item.id_saida}`,
+      servico: item.servico ?? null,
+      statusLabel: "Sucesso",
+    }));
+    const itemsSnap: ItemListaRemovivelHoje[] = snapLeiturasRemoviveis.map((l) => ({
+      id_saida: Number(l.id_saida),
+      codigo: textoCodigoLeitura(l),
+      servico: l.servico,
+      statusLabel: labelResumoStatus(l.status),
+    }));
+    const itemsLocais: ItemListaRemovivelHoje[] = leiturasRemoviveis.map((l) => ({
+      id_saida: l.id_saida!,
+      codigo: textoCodigoLeitura(l),
+      servico: l.servico,
+      statusLabel: labelResumoStatus(l.status),
+    }));
+    return unirItensRemoviveisHoje(itemsDia, itemsSnap, itemsLocais);
+  }, [itensDiaRemoviveis, snapLeiturasRemoviveis, leiturasRemoviveis]);
+
+  const totalLeiturasRemoviveis = itensRemoviveisHoje.length;
 
   const confirmadoAtual: ConfirmadoMotoboyResumo | null =
     motoboyId != null ? confirmadoPorMotoboy[motoboyId] ?? null : null;
@@ -1095,6 +1155,7 @@ export default function LeituraSaidasScreen() {
     shopee_dia?: number;
     ml_dia?: number;
     avulso_dia?: number;
+    itens_dia?: Array<{ id_saida?: number; codigo?: string | null; servico?: string | null }>;
   }) => {
     setTotaisDiaMotoboy({
       total: Number(sessao.total_dia) || 0,
@@ -1103,6 +1164,16 @@ export default function LeituraSaidasScreen() {
       avulso: Number(sessao.avulso_dia) || 0,
       carregado: true,
     });
+    const rawItens = Array.isArray(sessao.itens_dia) ? sessao.itens_dia : [];
+    setItensDiaRemoviveis(
+      rawItens
+        .map((item) => ({
+          id_saida: Number(item?.id_saida) || 0,
+          codigo: String(item?.codigo || "").trim(),
+          servico: item?.servico ?? null,
+        }))
+        .filter((item) => item.id_saida > 0)
+    );
   }, []);
 
   const carregarConfirmadoMotoboy = useCallback(
@@ -1245,30 +1316,16 @@ export default function LeituraSaidasScreen() {
       cameraPausadaPorLeituras.current = true;
       setCameraAtiva(false);
     }
-    const itemsLocais = leiturasRemoviveis.map((l) => ({
-      id_saida: l.id_saida!,
-      codigo: textoCodigoLeitura(l),
-      servico: l.servico,
-      statusLabel: labelResumoStatus(l.status),
-    }));
-    const items =
-      itemsLocais.length > 0
-        ? itemsLocais
-        : sessaoServidor.saidaIds.map((id) => ({
-            id_saida: id,
-            codigo: `#${id}`,
-            servico: null as string | null,
-            statusLabel: "Sucesso",
-          }));
+    const items = itensRemoviveisHoje;
     if (items.length === 0) {
-      Alert.alert("Leituras", "Nenhuma leitura removível nesta sessão.");
+      Alert.alert("Leituras", "Nenhuma leitura removível hoje.");
       return;
     }
     prepareLeiturasSessaoLista(
       {
         fluxo: "saida",
         titulo: "Leituras",
-        subtitulo: `${motoboyNome || "Motoboy"} · sessão`,
+        subtitulo: `${motoboyNome || "Motoboy"} · hoje`,
         items,
         motoboyId: motoboyId ?? undefined,
       },
@@ -1291,6 +1348,12 @@ export default function LeituraSaidasScreen() {
               }),
             };
           });
+          setItensDiaRemoviveis((prev) =>
+            prev.filter((item) => {
+              if (item.id_saida === event.id_saida) return false;
+              return String(item.codigo || "").trim().toUpperCase() !== code;
+            })
+          );
           if (motoboyId) recuperarSessaoAposRemocaoRef.current(motoboyId);
         },
       }
@@ -1298,8 +1361,7 @@ export default function LeituraSaidasScreen() {
     navigation.navigate("LeiturasSaida");
   }, [
     cameraAtiva,
-    leiturasRemoviveis,
-    sessaoServidor.saidaIds,
+    itensRemoviveisHoje,
     motoboyId,
     motoboyNome,
     navigation,
@@ -1402,6 +1464,7 @@ export default function LeituraSaidasScreen() {
         setSessaoFinalizadaSnap(null);
         setSessaoServidor(SESSAO_SERVIDOR_VAZIA);
         setTotaisDiaMotoboy(TOTAIS_DIA_VAZIO);
+        setItensDiaRemoviveis([]);
       }
       setModalSelecaoMotoboyVisible(false);
       void recuperarSessaoDoServidor(item.id_motoboy);
@@ -1815,6 +1878,24 @@ export default function LeituraSaidasScreen() {
 
         if (!soUpgradeQr && !res.qr_atualizado) {
           setLeituras((prev) => [...prev, item]);
+          // Mantém itens_dia alinhado ao total do dia no bip (evita lista stale no legado).
+          if (
+            idSaidaNum > 0 &&
+            (item.status === "sucesso" || item.status === "alterado")
+          ) {
+            const codigoItem = textoCodigoLeitura(item);
+            setItensDiaRemoviveis((prev) => {
+              if (prev.some((i) => i.id_saida === idSaidaNum)) return prev;
+              return [
+                ...prev,
+                {
+                  id_saida: idSaidaNum,
+                  codigo: codigoItem,
+                  servico: item.servico ?? null,
+                },
+              ];
+            });
+          }
         }
         const codigoFeedback = codigoExibicaoOpt || c;
         if (item.status === "nao_coletado") {
@@ -2180,6 +2261,7 @@ export default function LeituraSaidasScreen() {
         motoboy_id: conflito.motoboyId,
         entregador: conflito.novoEntregador,
       });
+      const idTroca = Number(conflito.idSaida) || 0;
       setLeituras((prev) => [
         ...prev,
         {
@@ -2188,8 +2270,22 @@ export default function LeituraSaidasScreen() {
           entregador: conflito.novoEntregador,
           motoboyId: conflito.motoboyId,
           status: "alterado",
+          id_saida: idTroca > 0 ? idTroca : undefined,
         },
       ]);
+      if (idTroca > 0) {
+        setItensDiaRemoviveis((prev) => {
+          if (prev.some((i) => i.id_saida === idTroca)) return prev;
+          return [
+            ...prev,
+            {
+              id_saida: idTroca,
+              codigo: conflito.codigo,
+              servico: conflito.servico ?? null,
+            },
+          ];
+        });
+      }
       playSound("success");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setConflito(null);
@@ -2240,16 +2336,32 @@ export default function LeituraSaidasScreen() {
         entregador: conflitoDiaAnterior.novoEntregador,
         origem: "mobile",
       });
+      const idNova = Number(res.id_saida ?? conflitoDiaAnterior.idSaida) || 0;
+      const servicoNova = (res.servico ?? null) as string | null;
       setLeituras((prev) => [
         ...prev,
         {
           codigo: conflitoDiaAnterior.codigo,
-          servico: (res.servico ?? null) as string | null,
+          servico: servicoNova,
           entregador: conflitoDiaAnterior.novoEntregador,
           motoboyId: conflitoDiaAnterior.motoboyId,
           status: "sucesso",
+          id_saida: idNova > 0 ? idNova : undefined,
         },
       ]);
+      if (idNova > 0) {
+        setItensDiaRemoviveis((prev) => {
+          if (prev.some((i) => i.id_saida === idNova)) return prev;
+          return [
+            ...prev,
+            {
+              id_saida: idNova,
+              codigo: conflitoDiaAnterior.codigo,
+              servico: servicoNova,
+            },
+          ];
+        });
+      }
       playSound("success");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setConflitoDiaAnterior(null);

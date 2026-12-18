@@ -278,3 +278,179 @@ export function findLastHistoricoIndexByKeys(
   });
   return last;
 }
+
+export function isEventoComprovanteCandidavel(evento?: string | null): boolean {
+  return isEventoEntrega(evento) || isEventoAusencia(evento) || isEventoDevolucao(evento);
+}
+
+export type FotoEvidenciaItem = {
+  key?: string | null;
+  evento?: string | null;
+  tentativa?: number | null;
+};
+
+export type EvidenciaUltimoEvento = {
+  /** Último entrega/ausência/devolução no histórico (com ou sem foto). */
+  candidavelHistoricoIndex: number;
+  /** Índice do histórico onde as thumbs devem aparecer (−1 se sem foto). */
+  evidenciaHistoricoIndex: number;
+  /** Índice global no array de fotos para export JPEG. */
+  exportIndex: number;
+  /** Índices watermark do mesmo evento/tentativa. */
+  globalIndexes: number[];
+  kind: "entrega" | "ausencia" | "devolucao" | null;
+};
+
+function kindFromEvento(evento?: string | null): EvidenciaUltimoEvento["kind"] {
+  if (isEventoDevolucao(evento)) return "devolucao";
+  if (isEventoEntrega(evento)) return "entrega";
+  if (isEventoAusencia(evento)) return "ausencia";
+  return null;
+}
+
+function fotoKind(foto: FotoEvidenciaItem): EvidenciaUltimoEvento["kind"] | "legacy" {
+  const raw = String(foto.evento || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  if (!raw || raw === "legacy") return "legacy";
+  if (raw.includes("devoluc") || raw.includes("/devolucao/")) return "devolucao";
+  if (raw.includes("entregue") || raw.includes("/entregue/")) return "entrega";
+  if (raw.includes("ausente") || raw.includes("/ausente/")) return "ausencia";
+  if (isEventoDevolucao(raw)) return "devolucao";
+  if (isEventoEntrega(raw)) return "entrega";
+  if (isEventoAusencia(raw)) return "ausencia";
+  return "legacy";
+}
+
+function indexesForKind(
+  fotos: FotoEvidenciaItem[],
+  kind: EvidenciaUltimoEvento["kind"],
+  tentativa?: number | null
+): number[] {
+  if (!kind) return [];
+  const matched: number[] = [];
+  fotos.forEach((foto, index) => {
+    const fk = fotoKind(foto);
+    if (fk !== kind && fk !== "legacy") return;
+    if (fk === "legacy") return;
+    if (
+      kind === "ausencia" &&
+      tentativa != null &&
+      Number(tentativa) > 0 &&
+      foto.tentativa != null &&
+      Number(foto.tentativa) > 0 &&
+      Number(foto.tentativa) !== Number(tentativa)
+    ) {
+      return;
+    }
+    matched.push(index);
+  });
+  return matched;
+}
+
+function indexesLegacy(fotos: FotoEvidenciaItem[]): number[] {
+  const out: number[] = [];
+  fotos.forEach((foto, index) => {
+    if (fotoKind(foto) === "legacy" && String(foto.key || "").trim()) out.push(index);
+  });
+  return out;
+}
+
+/**
+ * Resolve o último evento candidável e, se houver, as fotos do último evento com evidência.
+ * Ordem do histórico: do fim para o início (evento final).
+ */
+export function resolverEvidenciaUltimoEvento(
+  historico: Array<{ evento?: string | null; tentativa?: number | null }>,
+  fotos: FotoEvidenciaItem[] | null | undefined
+): EvidenciaUltimoEvento | null {
+  const candidavelHistoricoIndex = findLastHistoricoIndexByKeys(
+    historico,
+    isEventoComprovanteCandidavel
+  );
+  if (candidavelHistoricoIndex < 0) return null;
+
+  const candidavelKind = kindFromEvento(historico[candidavelHistoricoIndex]?.evento);
+  const lista = Array.isArray(fotos) ? fotos : [];
+
+  for (let i = historico.length - 1; i >= 0; i -= 1) {
+    const kind = kindFromEvento(historico[i]?.evento);
+    if (!kind) continue;
+    const tentativa =
+      kind === "ausencia"
+        ? Number((historico[i] as { tentativa?: number | null })?.tentativa) || null
+        : null;
+    let globalIndexes = indexesForKind(lista, kind, tentativa);
+    if (globalIndexes.length === 0 && i === candidavelHistoricoIndex) {
+      globalIndexes = indexesLegacy(lista);
+    }
+    if (globalIndexes.length === 0) continue;
+    const exportIndex = Math.min(...globalIndexes);
+    return {
+      candidavelHistoricoIndex,
+      evidenciaHistoricoIndex: i,
+      exportIndex,
+      globalIndexes: globalIndexes.slice().sort((a, b) => a - b),
+      kind,
+    };
+  }
+
+  return {
+    candidavelHistoricoIndex,
+    evidenciaHistoricoIndex: -1,
+    exportIndex: 0,
+    globalIndexes: [],
+    kind: candidavelKind,
+  };
+}
+
+export function buildShareDetalhePacoteMessage(opts: {
+  codigo?: string | null;
+  status?: string | null;
+  servico?: string | null;
+  entregador?: string | null;
+  historico: Array<{
+    evento?: string | null;
+    acao_label?: string | null;
+    timestamp?: string | null;
+    recebido_por?: string | null;
+    observacao_ocorrencia?: string | null;
+    usuario_nome?: string | null;
+  }>;
+  candidavelHistoricoIndex: number;
+  nomeRecebedor?: string | null;
+}): string {
+  const codigo = String(opts.codigo || "").trim() || "—";
+  const status = String(opts.status || "").trim();
+  const servico = String(opts.servico || "").trim();
+  const entregador = String(opts.entregador || "").trim();
+  const item =
+    opts.candidavelHistoricoIndex >= 0
+      ? opts.historico[opts.candidavelHistoricoIndex]
+      : null;
+  const eventoLabel = item
+    ? labelEventoHistorico(item.evento, item.acao_label)
+    : status
+      ? `Comprovante — ${status}`
+      : "Comprovante";
+  const quando = item ? formatEventoTimestamp(item.timestamp) : "";
+  const recebidoPor =
+    String(item?.recebido_por || "").trim() ||
+    String(opts.nomeRecebedor || "").trim();
+  const obs = String(item?.observacao_ocorrencia || "").trim();
+  const porQuem = String(item?.usuario_nome || "").trim();
+
+  const lines = [
+    status ? `Comprovante — ${status}` : "Comprovante",
+    `Código: ${codigo}`,
+    servico ? `Serviço: ${servico}` : null,
+    eventoLabel ? `Evento: ${eventoLabel}` : null,
+    quando && quando !== "—" ? `Data/hora: ${quando}` : null,
+    recebidoPor ? `Recebido por: ${recebidoPor}` : null,
+    entregador ? `Motoboy: ${entregador}` : null,
+    porQuem ? `Registrado por: ${porQuem}` : null,
+    obs ? `Observação: ${obs}` : null,
+  ].filter(Boolean) as string[];
+  return lines.join("\n");
+}
