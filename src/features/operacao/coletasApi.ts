@@ -189,6 +189,15 @@ export type ColetaImportConfirmResult = {
   geocode_pendentes: number[];
 };
 
+export type ColetaImportConfirmJobStatus = {
+  job_id: string;
+  status: "queued" | "running" | "done" | "error" | string;
+  done: number;
+  total: number;
+  message?: string | null;
+  result?: ColetaImportConfirmResult | null;
+};
+
 export type ColetaImportGeocodeResult = {
   processados: number;
   com_coordenada: number;
@@ -259,17 +268,60 @@ export async function previewImportColeta(params: {
   throw new Error("A análise demorou demais. Analise novamente.");
 }
 
+export async function startConfirmarImportColeta(params: {
+  base: string;
+  dataOperacao?: string | null;
+  linhas: ColetaImportLinha[];
+}): Promise<{ job_id: string }> {
+  const { data } = await client.post<{ job_id: string }>(
+    "/coletas/import/confirmar",
+    {
+      base: params.base,
+      ...(params.dataOperacao ? { data_operacao: params.dataOperacao } : {}),
+      linhas: params.linhas,
+    },
+    { timeout: 120_000 }
+  );
+  return data;
+}
+
+export async function getConfirmarImportColetaStatus(
+  jobId: string
+): Promise<ColetaImportConfirmJobStatus> {
+  const { data } = await client.get<ColetaImportConfirmJobStatus>(
+    `/coletas/import/confirmar/${encodeURIComponent(jobId)}`,
+    { timeout: 60_000 }
+  );
+  return data;
+}
+
 export async function confirmarImportColeta(params: {
   base: string;
   dataOperacao?: string | null;
   linhas: ColetaImportLinha[];
+  onProgress?: (done: number, total: number) => void;
 }): Promise<ColetaImportConfirmResult> {
-  const { data } = await client.post<ColetaImportConfirmResult>("/coletas/import/confirmar", {
-    base: params.base,
-    ...(params.dataOperacao ? { data_operacao: params.dataOperacao } : {}),
-    linhas: params.linhas,
-  });
-  return data;
+  const start = await startConfirmarImportColeta(params);
+  const jobId = start?.job_id;
+  if (!jobId) throw new Error("Resposta inválida da confirmação.");
+  const started = Date.now();
+  const maxMs = 15 * 60 * 1000;
+  while (Date.now() - started < maxMs) {
+    const status = await getConfirmarImportColetaStatus(jobId);
+    params.onProgress?.(Number(status.done || 0), Number(status.total || 0));
+    if (status.status === "done") {
+      if (!status.result) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      return status.result;
+    }
+    if (status.status === "error") {
+      throw new Error(status.message || "Falha ao confirmar a importação. Tente novamente.");
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error("A confirmação demorou demais. Tente novamente.");
 }
 
 export async function geocodeImportColeta(idSaidas: number[]): Promise<ColetaImportGeocodeResult> {
