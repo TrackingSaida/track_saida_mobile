@@ -28,6 +28,7 @@ import {
 import { useAvisosUnreadStore } from "../../../store/avisosUnreadStore";
 import { useAvisosCacheStore } from "../../../store/avisosCacheStore";
 import { usePedidosRecusadosStore } from "../../../store/pedidosRecusadosStore";
+import { recusadosNotificacaoPendente } from "../../../features/operacao/pedidosRecusadosNotif";
 import { useAuthStore } from "../../../store/authStore";
 import { isAdminRole } from "../../../utils/role";
 
@@ -44,11 +45,23 @@ export default function AvisosScreen({ navigation }: Props) {
   const refreshUnread = useAvisosUnreadStore((s) => s.refresh);
   const role = useAuthStore((s) => s.currentUser?.role) as number | undefined;
   const recusadosTotal = usePedidosRecusadosStore((s) => s.total);
+  const recusadosIds = usePedidosRecusadosStore((s) => s.ids);
+  const recusadosDismissed = usePedidosRecusadosStore((s) => s.dismissedFingerprint);
   const refreshRecusados = usePedidosRecusadosStore((s) => s.refresh);
-  const mostrarFaixaRecusados = isAdminRole(role) && recusadosTotal > 0;
+  const dismissRecusadosNotif = usePedidosRecusadosStore((s) => s.dismissNotificacao);
+  const mostrarFaixaRecusados =
+    isAdminRole(role) &&
+    recusadosNotificacaoPendente({
+      total: recusadosTotal,
+      ids: recusadosIds,
+      dismissedFingerprint: recusadosDismissed,
+    });
 
-  const hasUnread = useMemo(() => items.some((item) => !item.lido), [items]);
-  const hasItems = items.length > 0;
+  const hasUnread = useMemo(
+    () => items.some((item) => !item.lido) || mostrarFaixaRecusados,
+    [items, mostrarFaixaRecusados]
+  );
+  const hasItems = items.length > 0 || mostrarFaixaRecusados;
 
   const setBusy = useCallback((value: boolean) => {
     busyActionRef.current = value;
@@ -196,13 +209,18 @@ export default function AvisosScreen({ navigation }: Props) {
             setBusy(true);
             loadGenRef.current += 1;
             try {
-              const res = await marcarTodosLidos();
-              if (!res.ok) {
-                Alert.alert("Erro", "Não foi possível marcar os avisos como lidos.");
-                return;
+              if (items.some((item) => !item.lido)) {
+                const res = await marcarTodosLidos();
+                if (!res.ok) {
+                  Alert.alert("Erro", "Não foi possível marcar os avisos como lidos.");
+                  return;
+                }
+                useAvisosCacheStore.getState().markAllRead();
+                setItems((prev) => prev.map((row) => ({ ...row, lido: true })));
               }
-              useAvisosCacheStore.getState().markAllRead();
-              setItems((prev) => prev.map((row) => ({ ...row, lido: true })));
+              if (mostrarFaixaRecusados) {
+                await dismissRecusadosNotif();
+              }
               void refreshUnread({ playOnIncrease: false });
             } catch {
               Alert.alert("Erro", "Não foi possível marcar os avisos como lidos.");
@@ -227,13 +245,18 @@ export default function AvisosScreen({ navigation }: Props) {
             setBusy(true);
             loadGenRef.current += 1;
             try {
-              const res = await limparAvisos();
-              if (!res.ok) {
-                Alert.alert("Erro", "Não foi possível limpar os avisos.");
-                return;
+              if (items.length > 0) {
+                const res = await limparAvisos();
+                if (!res.ok) {
+                  Alert.alert("Erro", "Não foi possível limpar os avisos.");
+                  return;
+                }
+                useAvisosCacheStore.getState().clear();
+                setItems([]);
               }
-              useAvisosCacheStore.getState().clear();
-              setItems([]);
+              if (mostrarFaixaRecusados) {
+                await dismissRecusadosNotif();
+              }
               void refreshUnread({ playOnIncrease: false });
             } catch {
               Alert.alert("Erro", "Não foi possível limpar os avisos.");
@@ -339,7 +362,10 @@ export default function AvisosScreen({ navigation }: Props) {
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => void load(true)}
+              onRefresh={() => {
+                void load(true);
+                void refreshRecusados();
+              }}
               enabled={!busyAction}
             />
           }
