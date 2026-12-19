@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuthStore } from "../store/authStore";
 import { useAvisosUnreadStore } from "../store/avisosUnreadStore";
 import { usePedidosRecusadosStore } from "../store/pedidosRecusadosStore";
+import { recusadosNotificacaoPendente } from "../features/operacao/pedidosRecusadosNotif";
 import NotificationBellButton from "../components/NotificationBellButton";
 import { navigateToAvisos } from "../navigation/navigateToAvisos";
 import MenuSection from "../components/ui/MenuSection";
@@ -154,7 +155,18 @@ export default function MaisScreen({ navigation, onLogout }: Props) {
   const unreadAvisos = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnreadAvisos = useAvisosUnreadStore((s) => s.refresh);
   const recusadosTotal = usePedidosRecusadosStore((s) => s.total);
-  const bellCount = unreadAvisos + (isAdminRole(role) ? recusadosTotal : 0);
+  const recusadosIds = usePedidosRecusadosStore((s) => s.ids);
+  const recusadosDismissed = usePedidosRecusadosStore((s) => s.dismissedFingerprint);
+  const bellCount =
+    unreadAvisos +
+    (isAdminRole(role) &&
+    recusadosNotificacaoPendente({
+      total: recusadosTotal,
+      ids: recusadosIds,
+      dismissedFingerprint: recusadosDismissed,
+    })
+      ? recusadosTotal
+      : 0);
 
   const metaParts = [subBase || null, showMotoboyMenu ? null : labelPerfil || null].filter(
     Boolean

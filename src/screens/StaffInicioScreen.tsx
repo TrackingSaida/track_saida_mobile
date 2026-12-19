@@ -7,6 +7,7 @@ import * as Haptics from "expo-haptics";
 import { useAuthStore } from "../store/authStore";
 import { useAvisosUnreadStore } from "../store/avisosUnreadStore";
 import { usePedidosRecusadosStore } from "../store/pedidosRecusadosStore";
+import { recusadosNotificacaoPendente } from "../features/operacao/pedidosRecusadosNotif";
 import CompactStaffHeader from "../components/ui/CompactStaffHeader";
 import AppBrandTitleLogo from "../components/AppBrandTitleLogo";
 import NotificationBellButton from "../components/NotificationBellButton";
@@ -55,9 +56,20 @@ export default function StaffInicioScreen({ navigation }: Props) {
   const unreadAvisos = useAvisosUnreadStore((s) => s.unreadCount);
   const refreshUnreadAvisos = useAvisosUnreadStore((s) => s.refresh);
   const recusadosTotal = usePedidosRecusadosStore((s) => s.total);
+  const recusadosIds = usePedidosRecusadosStore((s) => s.ids);
+  const recusadosDismissed = usePedidosRecusadosStore((s) => s.dismissedFingerprint);
   const refreshRecusados = usePedidosRecusadosStore((s) => s.refresh);
   const mostrarRecusados = isAdminRole(currentUser?.role as number | undefined) && recusadosTotal > 0;
-  const bellCount = unreadAvisos + (isAdminRole(currentUser?.role as number | undefined) ? recusadosTotal : 0);
+  const recusadosNoSino =
+    isAdminRole(currentUser?.role as number | undefined) &&
+    recusadosNotificacaoPendente({
+      total: recusadosTotal,
+      ids: recusadosIds,
+      dismissedFingerprint: recusadosDismissed,
+    })
+      ? recusadosTotal
+      : 0;
+  const bellCount = unreadAvisos + recusadosNoSino;
 
   useFocusEffect(
     useCallback(() => {
