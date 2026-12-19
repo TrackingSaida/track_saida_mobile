@@ -12,6 +12,7 @@ import CompactStaffHeader from "../components/ui/CompactStaffHeader";
 import AppBrandTitleLogo from "../components/AppBrandTitleLogo";
 import NotificationBellButton from "../components/NotificationBellButton";
 import { navigateToAvisos } from "../navigation/navigateToAvisos";
+import { paramsPilhaUnicaOperacao } from "../navigation/staffOperacaoNavigation";
 import MenuSection from "../components/ui/MenuSection";
 import PressableMenuRow from "../components/ui/PressableMenuRow";
 import OperacaoActionCard from "../features/operacao/components/OperacaoActionCard";
@@ -104,9 +105,10 @@ export default function StaffInicioScreen({ navigation }: Props) {
   const goOperacao = (screen: keyof OperacaoStackParamList) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const tabNav = navigation.getParent();
-    (tabNav as { navigate: (a: string, b?: object) => void } | undefined)?.navigate("Operacao", {
-      screen,
-    });
+    (tabNav as { navigate: (a: string, b?: object) => void } | undefined)?.navigate(
+      "Operacao",
+      paramsPilhaUnicaOperacao(screen)
+    );
   };
 
   const goGestao = () => {

@@ -41,6 +41,7 @@ import RouteBuilderScreen from "../screens/RouteBuilderScreen";
 import RotasHistoricoScreen from "../features/home/screens/RotasHistoricoScreen";
 import RotaCargaHistoricoScreen from "../features/entregas/screens/RotaCargaHistoricoScreen";
 import type { StaffRootStackParamList } from "./staffStackTypes";
+import { paramsPilhaUnicaOperacao } from "./staffOperacaoNavigation";
 
 export type StaffTabParamList = {
   Inicio: NavigatorScreenParams<InicioStackParamList> | undefined;
@@ -133,8 +134,9 @@ function StaffTabs({ onLogout }: { onLogout: () => Promise<void> }) {
           ),
         }}
         listeners={({ navigation }) => ({
-          tabPress: () => {
-            navigation.navigate("Operacao", { screen: "StaffOperacao" });
+          tabPress: (event) => {
+            event.preventDefault();
+            navigation.navigate("Operacao", paramsPilhaUnicaOperacao("StaffOperacao"));
           },
         })}
       >
