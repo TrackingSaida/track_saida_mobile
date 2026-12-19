@@ -24,6 +24,7 @@ import { useAuthStore } from "../store/authStore";
 import { getSavedCredentials, saveOrClearCredentials } from "../services/savedCredentials";
 import { useThemeColors } from "../theme/colors";
 import { offerBiometricAfterLogin } from "../utils/biometricOffer";
+import { markCredentialLogin } from "../services/appUpdate/credentialLoginSignal";
 
 type Props = {
   onLoginSuccess: () => void;
@@ -114,11 +115,13 @@ export default function LoginScreen({ onLoginSuccess, onMustChangePassword, onSe
         } else if (res.access_token) {
           if (res.must_change_password && onMustChangePassword) {
             await setTokens(res.access_token, res.refresh_token);
+            markCredentialLogin();
             onMustChangePassword();
             return;
           }
           await saveOrClearCredentials(id, pwd, rememberMe);
           await setTokens(res.access_token, res.refresh_token);
+          markCredentialLogin();
           await offerBiometricAfterLogin(setBiometricEnabled, onLoginSuccess);
         } else {
           Alert.alert("Erro", "Resposta inesperada do servidor.");
@@ -157,6 +160,7 @@ export default function LoginScreen({ onLoginSuccess, onMustChangePassword, onSe
             if (userRes.access_token) {
               if (userRes.must_change_password && onMustChangePassword) {
                 await setTokens(userRes.access_token, null);
+                markCredentialLogin();
                 onMustChangePassword();
                 return;
               }
@@ -164,6 +168,7 @@ export default function LoginScreen({ onLoginSuccess, onMustChangePassword, onSe
               const persistCreds = rememberMe;
               await saveOrClearCredentials(id, pwd, persistCreds);
               await setTokens(userRes.access_token, null);
+              markCredentialLogin();
               await offerBiometricAfterLogin(async (enabled) => {
                 await setBiometricEnabled(enabled);
                 if (enabled) {
