@@ -30,6 +30,7 @@ import UrgentAvisoGate from "./src/features/avisos/components/UrgentAvisoGate";
 import TransferPendingGate from "./src/features/entregas/components/TransferPendingGate";
 import ForceUpdateGate from "./src/components/ForceUpdateGate";
 import BirthdayGreetingGate from "./src/features/aniversario/BirthdayGreetingGate";
+import PartnershipGreetingGate from "./src/features/parceria/PartnershipGreetingGate";
 import InAppPhotoCaptureModal from "./src/components/InAppPhotoCaptureModal";
 import PhotoDraftResumeGate from "./src/components/PhotoDraftResumeGate";
 import {
@@ -233,6 +234,7 @@ export default function App() {
                 )}
               </View>
               <BirthdayGreetingGate />
+              <PartnershipGreetingGate />
               <UrgentAvisoGate />
               <TransferPendingGate />
               <PhotoDraftResumeGate />
