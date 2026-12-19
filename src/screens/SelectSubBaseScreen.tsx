@@ -15,6 +15,7 @@ import { HeaderBackButton } from "../components/ScreenHeaderBar";
 import { offerBiometricAfterLogin } from "../utils/biometricOffer";
 import { setRootLastSubBase } from "../services/rootSubBase";
 import { saveOrClearCredentials } from "../services/savedCredentials";
+import { markCredentialLogin } from "../services/appUpdate/credentialLoginSignal";
 
 type SelectMode = "motoboy" | "root";
 
@@ -73,6 +74,7 @@ export default function SelectSubBaseScreen({
           await setRootLastSubBase(subBase);
           await saveOrClearCredentials(identifier, password, true);
           await setTokens(res.access_token, null);
+          markCredentialLogin();
           if (res.must_change_password && onMustChangePassword) {
             onMustChangePassword();
             return;
@@ -87,6 +89,7 @@ export default function SelectSubBaseScreen({
       const res = await motoboySelectSubBase(identifier, password, subBase);
       if (res.access_token) {
         await setTokens(res.access_token, res.refresh_token);
+        markCredentialLogin();
         if (res.must_change_password && onMustChangePassword) {
           onMustChangePassword();
           return;
