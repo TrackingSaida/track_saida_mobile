@@ -2,7 +2,16 @@ import type { ExtratoDiaItem, ExtratoFinanceiro, ExtratoPedidoItem, ExtratoStatu
 
 export type ServicoExtrato = "Shopee" | "Flex" | "Avulso";
 
-const GRUPO_ENTREGUE_STATUS = new Set(["SAIU_PARA_ENTREGA", "EM_ROTA", "ENTREGUE", "SAIU"]);
+const GRUPO_ENTREGUE_STATUS = new Set([
+  "SAIU",
+  "SAIU_PRA_ENTREGA",
+  "SAIU_PARA_ENTREGA",
+  "EM_ROTA",
+  "ENTREGUE",
+  "AUSENTE",
+  "ENCERRADO",
+  "ENCERRADO_SISTEMA",
+]);
 
 export function normalizeExtratoServico(servico: string): ServicoExtrato {
   const s = (servico || "").trim().toLowerCase();
