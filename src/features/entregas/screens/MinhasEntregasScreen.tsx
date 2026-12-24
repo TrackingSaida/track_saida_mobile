@@ -869,7 +869,7 @@ export default function MinhasEntregasScreen({ navigation, route }: Props) {
                   onPress={() => setStatusFiltro("grupo_entregue")}
                 >
                   <Text style={[styles.chipText, statusFiltro === "grupo_entregue" && styles.chipTextActive]}>
-                    Pagamento
+                    Entregue
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity

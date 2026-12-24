@@ -167,7 +167,12 @@ export default function FechamentoDetailScreen({ navigation, route }: Props) {
   const resumo = item?.resumo ?? null;
   const servicosVisiveis = SERVICOS.filter((s) => servicoAtivo(resumo?.por_servico?.[s.key]));
   const qtdColeta = Number(item?.qtd_dias_coleta || 0);
-  const mostrarG = (resumo?.pacotes_grandes ?? 0) > 0;
+  const qtdG = resumo?.pacotes_grandes ?? 0;
+  const valorGInformado = resumo?.valor_g != null && String(resumo.valor_g) !== "";
+  const valorG = num(resumo?.valor_g);
+  const mostrarG = qtdG > 0;
+  const mostrarAdicionalG = valorG > 0;
+  const mostrarAvisoGDesligado = mostrarG && valorGInformado && valorG <= 0;
   const mostrarCanc = (resumo?.cancelados ?? 0) > 0 || num(resumo?.valor_cancelados) > 0;
   const mostrarColeta = qtdColeta > 0 && item?.faz_coleta !== false;
   const ajustesManuais: AjusteManual[] = [];
@@ -267,7 +272,20 @@ export default function FechamentoDetailScreen({ navigation, route }: Props) {
             {mostrarG ? (
               <View style={styles.row}>
                 <Text style={styles.rowLabel}>Pacotes grandes</Text>
-                <Text style={styles.rowValue}>{resumo?.pacotes_grandes}</Text>
+                <Text style={styles.rowValue}>{qtdG}</Text>
+              </View>
+            ) : null}
+            {mostrarAdicionalG ? (
+              <View style={styles.row}>
+                <Text style={styles.rowLabel}>Adicional Pacote G</Text>
+                <Text style={styles.rowValue}>{fmtBrl(valorG)}</Text>
+              </View>
+            ) : null}
+            {mostrarAvisoGDesligado ? (
+              <View style={styles.row}>
+                <Text style={styles.rowLabel}>
+                  {qtdG === 1 ? "1 pacote G" : `${qtdG} pacotes G`} no período. O adicional de Pacote G está desligado nesta base.
+                </Text>
               </View>
             ) : null}
             <View style={[styles.row, !mostrarCanc && !mostrarColeta && styles.rowLast]}>
