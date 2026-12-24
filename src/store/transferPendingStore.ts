@@ -8,6 +8,7 @@ type TransferPendingState = {
   enqueue: (items: TransferenciaPendenteResumo[]) => number;
   enqueueFromPushData: (data: Record<string, unknown>) => boolean;
   dequeueCurrent: () => void;
+  removeById: (transferenciaId: number) => void;
   setResolving: (value: boolean) => void;
   clear: () => void;
 };
@@ -99,6 +100,15 @@ export const useTransferPendingStore = create<TransferPendingState>((set, get) =
   },
   dequeueCurrent: () => {
     set((s) => ({ queue: s.queue.slice(1), resolving: false }));
+  },
+  removeById: (transferenciaId) => {
+    const id = Number(transferenciaId);
+    if (!Number.isFinite(id) || id <= 0) return;
+    set((s) => {
+      const queue = s.queue.filter((item) => item.transferencia_id !== id);
+      if (queue.length === s.queue.length) return s;
+      return { queue, resolving: false };
+    });
   },
   setResolving: (value) => set({ resolving: value }),
   clear: () => {
