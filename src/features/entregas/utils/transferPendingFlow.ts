@@ -109,6 +109,33 @@ export async function promptTransferenciasPendentes(
   return added > 0;
 }
 
+/** Tira da fila local uma transferência que o servidor já encerrou. */
+export function removerTransferenciaEncerrada(data?: Record<string, unknown> | null): void {
+  const transferenciaId = Number(data?.transferencia_id);
+  if (!Number.isFinite(transferenciaId) || transferenciaId <= 0) return;
+  useTransferPendingStore.getState().removeById(transferenciaId);
+}
+
+/**
+ * Confere no servidor se a solicitação ainda está pendente.
+ * Se o GET falhar, mantém a fila e devolve true para o erro genérico.
+ */
+export async function transferenciaAindaPendente(transferenciaId: number): Promise<boolean> {
+  try {
+    const list = await listarTransferenciasPendentes();
+    const ativos = new Set(list.map((item) => Number(item.transferencia_id)));
+    const store = useTransferPendingStore.getState();
+    for (const item of [...store.queue]) {
+      if (!ativos.has(item.transferencia_id)) {
+        store.removeById(item.transferencia_id);
+      }
+    }
+    return ativos.has(Number(transferenciaId));
+  } catch {
+    return true;
+  }
+}
+
 /** Enfileira a partir do payload de push; enriquece/fallback via GET pendentes. */
 export async function promptTransferenciasFromPush(
   data?: Record<string, unknown> | null
