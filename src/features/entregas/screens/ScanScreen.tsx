@@ -791,6 +791,15 @@ export default function ScanScreen({ navigation, route }: Props) {
 
       try {
         const result = await scanCodigo(codigoParaApi, origem);
+        if ((result as { code?: string }).code === "ENVIADO_PARA_BASE") {
+          const msg =
+            String((result as { message?: string }).message || "").trim() ||
+            "Pedido já foi enviado para a base.";
+          playSound("error");
+          pushFeedback("erro", msg, c);
+          setTimeout(() => (scanLocked.current = false), SCAN_UNLOCK_ERR_MS);
+          return;
+        }
         if ((result as { code?: string }).code === "STATUS_FINALIZADO") {
           const statusAtual = String((result as { status_atual?: string }).status_atual ?? "FINALIZADO");
           playSound("warn");

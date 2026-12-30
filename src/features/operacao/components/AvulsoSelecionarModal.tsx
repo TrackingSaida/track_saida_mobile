@@ -51,6 +51,7 @@ function statusAmigavel(it: AvulsoPendenteItem): string {
   const raw = (it.status_label || it.status || "—").trim();
   const key = raw.toLowerCase().replace(/_/g, " ");
   if (key === "enviado sub base") return "Enviado à sub-base";
+  if (key === "enviado para base") return "Enviado para a base";
   if (key === "recebido transportadora") return "Recebido da transportadora";
   return raw;
 }

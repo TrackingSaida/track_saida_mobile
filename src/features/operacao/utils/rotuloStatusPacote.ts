@@ -8,6 +8,7 @@ export function rotuloStatusPacote(status?: string | null, labelApi?: string | n
     .replace(/_/g, " ");
   if (!key) return fromApi || "—";
   if (key === "enviado sub base") return "Enviado à sub-base";
+  if (key === "enviado para base" || key === "enviado para a base") return "Enviado para a base";
   if (key === "recebido transportadora") return "Recebido da transportadora";
   if (key === "na base") return "Na base";
   if (key === "aguardando coleta") return "Aguardando coleta";
