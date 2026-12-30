@@ -11,6 +11,7 @@ export type FechamentoResumo = {
   feitos: number;
   cancelados: number;
   pacotes_grandes: number;
+  valor_g?: number | string;
   valor_bruto: number | string;
   valor_cancelados: number | string;
   ajustes: number | string;

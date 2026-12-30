@@ -23,6 +23,7 @@ import {
 import {
   promptRemovedFromRoute,
   syncRouteOrderFromServer,
+  transferenciaAindaPendente,
 } from "../utils/transferPendingFlow";
 import { useDeliveryStore } from "../../../store/deliveryStore";
 import { playSound } from "../../../utils/sound";
@@ -102,7 +103,15 @@ export default function TransferPendingGate() {
       await recusarTransferencia(current.transferencia_id);
       useTransferPendingStore.getState().dequeueCurrent();
     } catch {
+      const aindaPendente = await transferenciaAindaPendente(current.transferencia_id);
       useTransferPendingStore.getState().setResolving(false);
+      if (!aindaPendente) {
+        Alert.alert(
+          "Transferência encerrada",
+          "Esta solicitação não está mais pendente. O pedido continua com o entregador atual."
+        );
+        return;
+      }
       Alert.alert("Erro", "Não foi possível recusar a transferência.");
     }
   }, [current, resolving]);
@@ -132,7 +141,15 @@ export default function TransferPendingGate() {
         },
       });
     } catch {
+      const aindaPendente = await transferenciaAindaPendente(current.transferencia_id);
       useTransferPendingStore.getState().setResolving(false);
+      if (!aindaPendente) {
+        Alert.alert(
+          "Transferência encerrada",
+          "Esta solicitação não está mais pendente. O pedido continua com o entregador atual."
+        );
+        return;
+      }
       Alert.alert("Erro", "Não foi possível aceitar a transferência.");
     }
   }, [current, resolving]);

@@ -240,6 +240,14 @@ export function attachPushListeners(onNavigate: PushNavHandler): () => void {
           useSaidaConfirmacaoUiStore.getState().bumpPending();
         });
       }
+      // Pendência encerrada (aceite, recusa, cancelamento ou política desligada): tira o modal.
+      if (tipo === "transferencia_resolvida" || tipo === "transferencia_recusada") {
+        void import("../../features/entregas/utils/transferPendingFlow").then(
+          ({ removerTransferenciaEncerrada }) => {
+            removerTransferenciaEncerrada(data);
+          }
+        );
+      }
       // PRD-013: enfileira aceite no gate global (funciona sobre rota iniciada)
       if (tipo === "transferencia_pendente") {
         void import("../../features/entregas/utils/transferPendingFlow").then(
