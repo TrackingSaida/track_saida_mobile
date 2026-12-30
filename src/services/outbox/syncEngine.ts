@@ -293,6 +293,15 @@ function isColetaAvulsoEmAndamentoError(e: unknown): boolean {
   return false;
 }
 
+function isColetaFinalizarEmAndamentoError(e: unknown): boolean {
+  if (!axios.isAxiosError(e) || e.response?.status !== 409) return false;
+  const detail = e.response?.data?.detail;
+  if (detail && typeof detail === "object") {
+    return (detail as { code?: string }).code === "COLETA_FINALIZAR_EM_ANDAMENTO";
+  }
+  return false;
+}
+
 async function uploadColetaAvulsoPhotos(
   action: OutboxDeliveryAction
 ): Promise<OutboxDeliveryAction> {
@@ -385,13 +394,11 @@ async function stampIdExecucaoOnBaseActions(
 }
 
 async function ensureColetaExecucao(action: OutboxDeliveryAction): Promise<number> {
-  if (action.idExecucao && action.idExecucao > 0) return action.idExecucao;
   const snap = useColetaDaySnapshotStore.getState().snapshot;
-  const localId = snap?.estadoPorBaseId[action.baseId ?? 0]?.idExecucao;
-  if (localId && localId > 0) {
-    await stampIdExecucaoOnBaseActions(action.baseId ?? 0, localId);
-    return localId;
-  }
+  const localId =
+    (action.idExecucao && action.idExecucao > 0
+      ? action.idExecucao
+      : snap?.estadoPorBaseId[action.baseId ?? 0]?.idExecucao) || 0;
 
   const baseId = action.baseId;
   if (!baseId) {
@@ -399,7 +406,12 @@ async function ensureColetaExecucao(action: OutboxDeliveryAction): Promise<numbe
   }
   const dataOperacao = action.dataOperacao;
   const metodo = metodoIniciarColeta(action);
+  if (action.kind === "coleta_finalizar" && localId > 0) {
+    await stampIdExecucaoOnBaseActions(baseId, localId);
+    return localId;
+  }
   try {
+    // Leitura/avulso: iniciar reabre a participação se a base ainda estiver Em coleta.
     const exec = await iniciarColetaOperacional(baseId, {
       metodo,
       ...(dataOperacao ? { data_operacao: dataOperacao } : {}),
@@ -407,6 +419,10 @@ async function ensureColetaExecucao(action: OutboxDeliveryAction): Promise<numbe
     const id = Number(exec?.id_execucao) || 0;
     if (id > 0) {
       await stampIdExecucaoOnBaseActions(baseId, id);
+      await useColetaDaySnapshotStore.getState().patchEstadoBase(baseId, {
+        idExecucao: id,
+        finalizadaLocal: false,
+      });
       return id;
     }
   } catch (e) {
@@ -432,7 +448,11 @@ async function ensureColetaExecucao(action: OutboxDeliveryAction): Promise<numbe
         await stampIdExecucaoOnBaseActions(baseId, id);
         return id;
       }
-      // Já em coleta / já coletada: tenta obter id via resumo da base.
+      // Base já coletada: acréscimo segue com o id conhecido.
+      if (localId > 0) {
+        await stampIdExecucaoOnBaseActions(baseId, localId);
+        return localId;
+      }
       if (dataOperacao) {
         try {
           const resumo = await consultarResumoBaseColeta(baseId, dataOperacao);
@@ -450,6 +470,10 @@ async function ensureColetaExecucao(action: OutboxDeliveryAction): Promise<numbe
     }
     throw e;
   }
+  if (localId > 0) {
+    await stampIdExecucaoOnBaseActions(baseId, localId);
+    return localId;
+  }
   return 0;
 }
 
@@ -457,6 +481,7 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
   const startedAt = Date.now();
   let current: OutboxDeliveryAction = { ...action, state: "syncing" };
   await persistAction(current);
+  await useOutboxStore.getState().refresh();
   auditSync("sync_start", current);
 
   const baseId = current.baseId ?? 0;
@@ -700,6 +725,9 @@ async function processColetaAction(action: OutboxDeliveryAction): Promise<void> 
           clientActionId: current.clientActionId,
         });
       } catch (e) {
+        if (isColetaFinalizarEmAndamentoError(e)) {
+          throw e;
+        }
         if (isColetaFinalizarIdempotentError(e)) {
           auditSync("sync_mark_already_finalized", current, "coleta_finalizar_409");
         } else if (isFinalizarSemVolumeHttpError(e)) {
@@ -758,6 +786,7 @@ function isPermanentSyncError(e: unknown): boolean {
     const status = e.response?.status;
     if (status == null) return false;
     if (status === 401 || status === 408 || status === 429) return false;
+    if (isColetaFinalizarEmAndamentoError(e) || isColetaLoteEmAndamentoError(e)) return false;
     return status >= 400 && status < 500;
   }
   const msg = e instanceof Error ? e.message : String(e);
@@ -1155,7 +1184,8 @@ async function drainPendingOutboxOnce(): Promise<void> {
       // Finalizar enfileirado cedo: volume ainda na fila — reagenda sem gastar attempt.
       const finalizarAguardandoVolume =
         action.kind === "coleta_finalizar" &&
-        /ainda não sincronizados|ainda não chegaram ao servidor/i.test(msg);
+        (/ainda não sincronizados|ainda não chegaram ao servidor/i.test(msg) ||
+          isColetaFinalizarEmAndamentoError(e));
       // Preserva progresso de fotos já persistido (não sobrescreve com snapshot velho).
       const latest = (await loadActionSnapshot(action.actionId)) ?? action;
       const camposFaltando = isCamposObrigatoriosFaltando(e) || isCamposObrigatoriosFaltando(msg);

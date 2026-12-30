@@ -14,6 +14,8 @@ export function formatStatusSaidaLabel(status?: string | null): string {
     return "Encerrado";
   }
   if (lower === "etiquetado") return "Etiqueta gerada";
+  if (lower === "enviado sub base") return "Enviado à sub-base";
+  if (lower === "recebido transportadora") return "Recebido da transportadora";
   if (lower === "saiu" || lower === "saiu para entrega") return "SAIU PARA ENTREGA";
   if (lower === "ausente" || lower === "ocorrencia") return "OCORRÊNCIA";
   return s.toUpperCase();
@@ -37,6 +39,8 @@ export function labelStatusOperacional(status?: string | null): string {
   if (lower.includes("encerrado")) return "Encerrado";
   if (lower.includes("na base")) return "Na base";
   if (lower.includes("etiquetado")) return "Etiqueta gerada";
+  if (lower.includes("enviado sub base")) return "Enviado à sub-base";
+  if (lower.includes("recebido transportadora")) return "Recebido da transportadora";
   return formatStatusSaidaLabel(status);
 }
 
@@ -70,6 +74,12 @@ export function statusVisualSaida(s?: string | null): { label: string; bg: strin
   }
   if (u.includes("etiquetado")) {
     return { label: "Etiqueta gerada", bg: "rgba(108,117,125,0.18)", fg: "#6c757d" };
+  }
+  if (u.includes("enviado_sub_base")) {
+    return { label: "Enviado à sub-base", bg: "rgba(13,110,253,0.10)", fg: "#0d6efd" };
+  }
+  if (u.includes("recebido_transportadora")) {
+    return { label: "Recebido da transportadora", bg: "rgba(13,110,253,0.10)", fg: "#0d6efd" };
   }
   return { label: formatStatusSaidaLabel(s || "—"), bg: "rgba(13,110,253,0.10)", fg: "#0d6efd" };
 }

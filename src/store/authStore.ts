@@ -3,7 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import * as LocalAuthentication from "expo-local-authentication";
 import axios from "axios";
 import { decodeJwtPayload, isJwtExpired, type JwtClaims } from "../utils/jwt";
-import { normalizeTipoOwner } from "../utils/ownerLabels";
+import { normalizeClientesModo, normalizeTipoOwner } from "../utils/ownerLabels";
 import { getBiometricEnabled, setBiometricEnabled as persistBiometricEnabled } from "../services/settingsService";
 import { getSavedCredentials } from "../services/savedCredentials";
 import { API_BASE_URL } from "../config/api";
@@ -53,6 +53,7 @@ interface AuthState {
 type MeFlagsFromAuth = Pick<
   JwtClaims,
   | "tipo_owner"
+  | "clientes_modo"
   | "confirmacao_saida_sessoes_habilitada"
   | "conferencia_saida_habilitada"
   | "entrada_obrigatoria_habilitada"
@@ -76,6 +77,9 @@ async function fetchMeFlagsFromAuth(token: string): Promise<Partial<MeFlagsFromA
     const patch: Partial<MeFlagsFromAuth> = {};
     if (data.tipo_owner != null) {
       patch.tipo_owner = normalizeTipoOwner(data.tipo_owner);
+    }
+    if (data.clientes_modo != null || data.tipo_owner != null) {
+      patch.clientes_modo = normalizeClientesModo(data.clientes_modo, data.tipo_owner);
     }
     if (typeof data.confirmacao_saida_sessoes_habilitada === "boolean") {
       patch.confirmacao_saida_sessoes_habilitada = data.confirmacao_saida_sessoes_habilitada;
