@@ -12,6 +12,7 @@ import {
   Dimensions,
   Platform,
   Pressable,
+  KeyboardAvoidingView,
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -64,6 +65,7 @@ import AvulsoSelecionarModal from "../components/AvulsoSelecionarModal";
 import PhysicalScannerInput from "../components/PhysicalScannerInput";
 import ServicoCanalBadge from "../components/ServicoCanalBadge";
 import { prepareLeiturasSessaoLista } from "../leiturasSessaoListaStore";
+import { normalizeSearchText } from "../../entregas/utils/matchAvulsoSearch";
 import {
   staffSessionTemPendenciaConfirmacao,
   useStaffScanSessionStore,
@@ -445,6 +447,40 @@ export default function LeituraSaidasScreen() {
   const [confirmandoTroca, setConfirmandoTroca] = useState(false);
   const [confirmandoDiaAnterior, setConfirmandoDiaAnterior] = useState(false);
   const [modalSelecaoMotoboyVisible, setModalSelecaoMotoboyVisible] = useState(false);
+  const [buscaDestino, setBuscaDestino] = useState("");
+  const [gruposDestinoExpandidos, setGruposDestinoExpandidos] = useState({
+    motoboys: true,
+    bases: true,
+  });
+  const termoBuscaDestino = normalizeSearchText(buscaDestino);
+  const buscandoDestino = termoBuscaDestino.length > 0;
+  const motoboysFiltrados = useMemo(
+    () =>
+      motoboys.filter(
+        (m) => !termoBuscaDestino || normalizeSearchText(m.nome).includes(termoBuscaDestino)
+      ),
+    [motoboys, termoBuscaDestino]
+  );
+  const basesFiltradas = useMemo(
+    () =>
+      basesQueEntregam.filter(
+        (b) => !termoBuscaDestino || normalizeSearchText(b.base).includes(termoBuscaDestino)
+      ),
+    [basesQueEntregam, termoBuscaDestino]
+  );
+  const motoboysGrupoAberto = buscandoDestino
+    ? motoboysFiltrados.length > 0
+    : gruposDestinoExpandidos.motoboys;
+  const basesGrupoAberto = buscandoDestino
+    ? basesFiltradas.length > 0
+    : gruposDestinoExpandidos.bases;
+  const nenhumDestinoEncontrado =
+    buscandoDestino && motoboysFiltrados.length === 0 && basesFiltradas.length === 0;
+
+  const fecharSeletorDestino = useCallback(() => {
+    setBuscaDestino("");
+    setModalSelecaoMotoboyVisible(false);
+  }, []);
   const [modoManual, setModoManual] = useState(false);
   const [modoLeitorFisico, setModoLeitorFisico] = useState(false);
   const [avulsoModalVisible, setAvulsoModalVisible] = useState(false);
@@ -753,9 +789,55 @@ export default function LeituraSaidasScreen() {
           paddingHorizontal: 18,
           paddingTop: 12,
           paddingBottom: Platform.OS === "ios" ? 28 : 18,
-          maxHeight: "72%",
+          maxHeight: "88%",
         },
         pickerTitle: { fontSize: 17, fontWeight: "700", color: colors.text, marginBottom: 12 },
+        pickerSearch: {
+          backgroundColor: colors.inputBackground,
+          borderWidth: 1,
+          borderColor: colors.inputBorder,
+          borderRadius: 12,
+          paddingHorizontal: 14,
+          paddingVertical: 12,
+          fontSize: 16,
+          color: colors.text,
+          marginBottom: 12,
+        },
+        pickerGroupToggle: {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingVertical: 10,
+          paddingHorizontal: 4,
+          marginTop: 4,
+          marginBottom: 4,
+        },
+        pickerGroupHeading: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          flex: 1,
+        },
+        pickerGroupBadge: {
+          paddingHorizontal: 10,
+          paddingVertical: 5,
+          borderRadius: 999,
+          borderWidth: 1,
+          backgroundColor: colors.primarySoft,
+          borderColor: colors.primary,
+        },
+        pickerGroupBadgeText: {
+          fontSize: 12,
+          fontWeight: "800",
+          color: colors.primary,
+        },
+        pickerGroupCount: {
+          fontSize: 13,
+          fontWeight: "700",
+          color: colors.textSecondary,
+          minWidth: 22,
+          textAlign: "center",
+        },
         pickerItem: {
           paddingVertical: 14,
           paddingHorizontal: 14,
@@ -1528,6 +1610,7 @@ export default function LeituraSaidasScreen() {
         setTotaisDiaMotoboy(TOTAIS_DIA_VAZIO);
         setItensDiaRemoviveis([]);
       }
+      setBuscaDestino("");
       setModalSelecaoMotoboyVisible(false);
       void recuperarSessaoDoServidor(item.id_motoboy);
       suppressAutoCameraRef.current = false;
@@ -1549,6 +1632,7 @@ export default function LeituraSaidasScreen() {
         setTotaisDiaMotoboy(TOTAIS_DIA_VAZIO);
         setItensDiaRemoviveis([]);
       }
+      setBuscaDestino("");
       setModalSelecaoMotoboyVisible(false);
       suppressAutoCameraRef.current = false;
     },
@@ -2601,6 +2685,8 @@ export default function LeituraSaidasScreen() {
                 );
                 return;
               }
+              setBuscaDestino("");
+              setGruposDestinoExpandidos({ motoboys: true, bases: true });
               setModalSelecaoMotoboyVisible(true);
             }}
             accessibilityLabel={motoboySelecionadoOk ? "Trocar destino" : "Selecionar destino"}
@@ -3139,62 +3225,125 @@ export default function LeituraSaidasScreen() {
         visible={modalSelecaoMotoboyVisible}
         transparent
         animationType="slide"
-        onRequestClose={() => setModalSelecaoMotoboyVisible(false)}
+        onRequestClose={fecharSeletorDestino}
       >
-        <Pressable style={styles.pickerOverlay} onPress={() => setModalSelecaoMotoboyVisible(false)}>
+        <KeyboardAvoidingView
+          style={styles.pickerOverlay}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+        <Pressable style={styles.pickerOverlay} onPress={fecharSeletorDestino}>
           <Pressable style={styles.pickerSheet} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.pickerTitle}>
               {basesQueEntregam.length ? "Escolher destino" : "Escolher motoboy"}
             </Text>
+            <TextInput
+              style={styles.pickerSearch}
+              placeholder="Buscar destino"
+              placeholderTextColor={colors.placeholder}
+              value={buscaDestino}
+              onChangeText={setBuscaDestino}
+              autoCorrect={false}
+              autoCapitalize="none"
+              accessibilityLabel="Buscar destino"
+            />
             <ScrollView keyboardShouldPersistTaps="handled">
-              {basesQueEntregam.length ? (
-                <Text style={[styles.pickerItemSub, { marginBottom: 8, fontWeight: "700" }]}>Motoboys</Text>
+              {nenhumDestinoEncontrado ? (
+                <Text style={[styles.vazioText, { paddingVertical: 16 }]}>Nenhum destino encontrado.</Text>
               ) : null}
-              {motoboys.length === 0 ? (
+              {!buscandoDestino && motoboys.length === 0 ? (
                 <Text style={[styles.vazioText, { paddingVertical: 16 }]}>Nenhum motoboy disponível.</Text>
-              ) : (
-                motoboys.map((m) => {
-                  const ativo = destinoTipo === "motoboy" && motoboyId === m.id_motoboy;
-                  return (
-                    <TouchableOpacity
-                      key={`m:${m.id_motoboy}`}
-                      style={[styles.pickerItem, ativo && styles.pickerItemActive]}
-                      onPress={() => aplicarMotoboySelecionado(m)}
-                      accessibilityState={{ selected: ativo }}
-                    >
-                      <Text style={styles.pickerItemText}>{m.nome}</Text>
-                      {ativo ? <Text style={styles.pickerItemSub}>Selecionado</Text> : null}
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-              {basesQueEntregam.length ? (
-                <>
-                  <Text style={[styles.pickerItemSub, { marginTop: 16, marginBottom: 8, fontWeight: "700" }]}>
-                    Bases que entregam
-                  </Text>
-                  {basesQueEntregam.map((b) => {
-                    const ativo = destinoTipo === "base" && motoboyId === b.id_base;
-                    return (
-                      <TouchableOpacity
-                        key={`b:${b.id_base}`}
-                        style={[styles.pickerItem, ativo && styles.pickerItemActive]}
-                        onPress={() => aplicarBaseSelecionada(b)}
-                        accessibilityState={{ selected: ativo }}
-                      >
-                        <Text style={styles.pickerItemText}>{b.base}</Text>
-                        {ativo ? <Text style={styles.pickerItemSub}>Selecionado</Text> : null}
-                      </TouchableOpacity>
-                    );
-                  })}
-                </>
+              ) : null}
+              {motoboysFiltrados.length ? (
+                <View>
+                  <TouchableOpacity
+                    style={styles.pickerGroupToggle}
+                    onPress={() =>
+                      setGruposDestinoExpandidos((prev) => ({ ...prev, motoboys: !prev.motoboys }))
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: motoboysGrupoAberto }}
+                    accessibilityLabel={`Motoboys, ${motoboysFiltrados.length}`}
+                    disabled={buscandoDestino}
+                  >
+                    <View style={styles.pickerGroupHeading}>
+                      <View style={styles.pickerGroupBadge}>
+                        <Text style={styles.pickerGroupBadgeText}>Motoboys</Text>
+                      </View>
+                      <Text style={styles.pickerGroupCount}>{motoboysFiltrados.length}</Text>
+                    </View>
+                    <Ionicons
+                      name={motoboysGrupoAberto ? "chevron-up" : "chevron-down"}
+                      size={20}
+                      color={colors.textSecondary}
+                    />
+                  </TouchableOpacity>
+                  {motoboysGrupoAberto
+                    ? motoboysFiltrados.map((m) => {
+                        const ativo = destinoTipo === "motoboy" && motoboyId === m.id_motoboy;
+                        return (
+                          <TouchableOpacity
+                            key={`m:${m.id_motoboy}`}
+                            style={[styles.pickerItem, ativo && styles.pickerItemActive]}
+                            onPress={() => aplicarMotoboySelecionado(m)}
+                            accessibilityState={{ selected: ativo }}
+                          >
+                            <Text style={styles.pickerItemText}>{m.nome}</Text>
+                            {ativo ? <Text style={styles.pickerItemSub}>Selecionado</Text> : null}
+                          </TouchableOpacity>
+                        );
+                      })
+                    : null}
+                </View>
+              ) : null}
+              {basesFiltradas.length ? (
+                <View>
+                  <TouchableOpacity
+                    style={styles.pickerGroupToggle}
+                    onPress={() =>
+                      setGruposDestinoExpandidos((prev) => ({ ...prev, bases: !prev.bases }))
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: basesGrupoAberto }}
+                    accessibilityLabel={`Bases que entregam, ${basesFiltradas.length}`}
+                    disabled={buscandoDestino}
+                  >
+                    <View style={styles.pickerGroupHeading}>
+                      <View style={styles.pickerGroupBadge}>
+                        <Text style={styles.pickerGroupBadgeText}>Bases que entregam</Text>
+                      </View>
+                      <Text style={styles.pickerGroupCount}>{basesFiltradas.length}</Text>
+                    </View>
+                    <Ionicons
+                      name={basesGrupoAberto ? "chevron-up" : "chevron-down"}
+                      size={20}
+                      color={colors.textSecondary}
+                    />
+                  </TouchableOpacity>
+                  {basesGrupoAberto
+                    ? basesFiltradas.map((b) => {
+                        const ativo = destinoTipo === "base" && motoboyId === b.id_base;
+                        return (
+                          <TouchableOpacity
+                            key={`b:${b.id_base}`}
+                            style={[styles.pickerItem, ativo && styles.pickerItemActive]}
+                            onPress={() => aplicarBaseSelecionada(b)}
+                            accessibilityState={{ selected: ativo }}
+                          >
+                            <Text style={styles.pickerItemText}>{b.base}</Text>
+                            {ativo ? <Text style={styles.pickerItemSub}>Selecionado</Text> : null}
+                          </TouchableOpacity>
+                        );
+                      })
+                    : null}
+                </View>
               ) : null}
             </ScrollView>
-            <TouchableOpacity style={styles.pickerClose} onPress={() => setModalSelecaoMotoboyVisible(false)}>
+            <TouchableOpacity style={styles.pickerClose} onPress={fecharSeletorDestino}>
               <Text style={styles.pickerCloseText}>Cancelar</Text>
             </TouchableOpacity>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       <AvulsoLancamentoModal
