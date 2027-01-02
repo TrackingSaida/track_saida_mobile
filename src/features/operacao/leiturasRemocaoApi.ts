@@ -48,6 +48,7 @@ export async function removerLeituraPorCodigo(params: {
   base?: string;
   dataOperacao?: string;
   motoboyId?: number;
+  repasseBaseId?: number;
   motivo?: string;
 }): Promise<RemoverLeituraResult> {
   const { data } = await client.post<RemoverLeituraResult>("/leituras/remover-por-codigo", {
@@ -57,6 +58,7 @@ export async function removerLeituraPorCodigo(params: {
     ...(params.base ? { base: params.base } : {}),
     ...(params.dataOperacao ? { data_operacao: params.dataOperacao } : {}),
     ...(params.motoboyId != null ? { motoboy_id: params.motoboyId } : {}),
+    ...(params.repasseBaseId != null ? { repasse_base_id: params.repasseBaseId } : {}),
     ...(params.motivo ? { motivo: params.motivo } : {}),
   });
   return data;

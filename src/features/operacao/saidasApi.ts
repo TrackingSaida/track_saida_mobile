@@ -13,6 +13,23 @@ export async function listMotoboysOperacao(): Promise<MotoboyItem[]> {
   return normalizePersonList(Array.isArray(data) ? data : []);
 }
 
+export interface BaseQueEntregaItem {
+  id_base: number;
+  base: string;
+  entrega_pedidos?: boolean;
+}
+
+export async function listBasesQueEntregam(): Promise<BaseQueEntregaItem[]> {
+  const { data } = await client.get<BaseQueEntregaItem[]>("/base-repasse/bases");
+  return (Array.isArray(data) ? data : [])
+    .map((b) => ({
+      id_base: Number(b.id_base),
+      base: String(b.base || `#${b.id_base}`).trim(),
+      entrega_pedidos: b.entrega_pedidos,
+    }))
+    .filter((b) => Number.isFinite(b.id_base) && b.id_base > 0);
+}
+
 export interface ListSaidasParams {
   de?: string;
   ate?: string;
@@ -242,8 +259,9 @@ export async function listSaidas(params: ListSaidasParams): Promise<ListSaidasRe
 }
 
 export interface LerSaidaAdminBody {
-  motoboy_id: number;
-  entregador: string;
+  motoboy_id?: number;
+  entregador?: string;
+  repasse_base_id?: number;
   codigo: string;
   servico?: string | null;
   registrar_nao_coletado?: boolean;
@@ -281,6 +299,7 @@ export interface LancarAvulsoBody {
   entregador_id?: number;
   entregador?: string;
   motoboy_id?: number;
+  repasse_base_id?: number;
   foto_object_key?: string;
   photo_id?: string;
   foto_object_keys?: string[];
@@ -434,6 +453,7 @@ export interface UpdateSaidaBody {
   status?: string;
   motoboy_id?: number;
   entregador?: string;
+  repasse_base_id?: number;
   is_grande?: boolean;
   categoria_g_id?: number | null;
   reverter_cancelamento?: boolean;
@@ -448,6 +468,7 @@ export interface ConfirmarNovaSaidaMesmoEntregadorAdminBody {
   motoboy_id?: number;
   entregador_id?: number;
   entregador?: string;
+  repasse_base_id?: number;
   origem?: "web" | "mobile";
 }
 

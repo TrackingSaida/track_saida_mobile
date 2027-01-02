@@ -14,6 +14,7 @@ export type LeiturasSessaoListaSnapshot = {
   subtitulo: string;
   items: LeituraSessaoListaItem[];
   motoboyId?: number;
+  repasseBaseId?: number;
   dataOperacao?: string;
   /** Incrementado a cada `prepare` para evitar clear de sessão mais nova. */
   generation: number;

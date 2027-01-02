@@ -236,6 +236,7 @@ export default function LeiturasSessaoScreen() {
                     codigo,
                     fluxo,
                     motoboyId: snapshot?.motoboyId,
+                    repasseBaseId: snapshot?.repasseBaseId,
                     dataOperacao: snapshot?.dataOperacao,
                   });
                   playSound("success");
@@ -261,7 +262,7 @@ export default function LeiturasSessaoScreen() {
         ]
       );
     },
-    [fluxo, scanBusy, snapshot?.dataOperacao, snapshot?.motoboyId]
+    [fluxo, scanBusy, snapshot?.dataOperacao, snapshot?.motoboyId, snapshot?.repasseBaseId]
   );
 
   const openScanner = useCallback(async () => {
