@@ -61,8 +61,13 @@ type HomeNav = CompositeNavigationProp<
   NativeStackNavigationProp<MotoboyRootStackParamList>
 >;
 
-function rotuloSituacaoPendente(item: { situacao_label?: string | null }): string {
+function rotuloSituacaoPendente(item: { situacao_label?: string | null; status?: string | null }): string {
   const label = String(item.situacao_label || "").trim();
+  if (label && !label.includes("_")) return label;
+  const status = String(item.status || "").trim().toUpperCase();
+  if (status === "ENVIADO_SUB_BASE") return "Enviado à sub-base";
+  if (status === "ENVIADO_PARA_BASE") return "Enviado para a base";
+  if (status === "RECEBIDO_TRANSPORTADORA") return "Recebido da transportadora";
   return label || "Aguardando confirmação de saída";
 }
 

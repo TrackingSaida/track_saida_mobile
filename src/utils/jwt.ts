@@ -8,6 +8,8 @@ export interface JwtClaims {
   /** Flag de perfil coletador (staff JWT). */
   coletador?: boolean;
   tipo_owner?: string;
+  /** bases | sellers | ambos. Owner tipo base fica em sellers. */
+  clientes_modo?: string;
   ignorar_coleta?: boolean;
   modo_operacao?: string;
   owner_valor?: string;

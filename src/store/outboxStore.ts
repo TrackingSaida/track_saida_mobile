@@ -2,13 +2,20 @@ import { create } from "zustand";
 import type { OutboxDeliveryAction } from "../services/outbox/types";
 import {
   countPendingActions,
-  listPendingActions,
   loadManifest,
 } from "../services/outbox/outboxStorage";
+
+const OPEN_OUTBOX_STATES = new Set<OutboxDeliveryAction["state"]>([
+  "pending",
+  "syncing",
+  "failed",
+]);
 
 type OutboxState = {
   pendingCount: number;
   actions: OutboxDeliveryAction[];
+  /** Inclui syncing: a Fila usa só pending/failed, mas a coleta precisa ver o envio em voo. */
+  openActions: OutboxDeliveryAction[];
   isSyncing: boolean;
   lastSyncError: string | null;
   avisoCargaRemovida: string | null;
@@ -21,14 +28,17 @@ type OutboxState = {
 export const useOutboxStore = create<OutboxState>((set) => ({
   pendingCount: 0,
   actions: [],
+  openActions: [],
   isSyncing: false,
   lastSyncError: null,
   avisoCargaRemovida: null,
 
   refresh: async () => {
-    const actions = await listPendingActions();
+    const manifest = await loadManifest();
+    const openActions = manifest.actions.filter((a) => OPEN_OUTBOX_STATES.has(a.state));
+    const actions = openActions.filter((a) => a.state === "pending" || a.state === "failed");
     const pendingCount = await countPendingActions();
-    set({ actions, pendingCount });
+    set({ actions, openActions, pendingCount });
   },
 
   setSyncing: (isSyncing) => set({ isSyncing }),
@@ -49,11 +59,7 @@ export async function getAllOutboxActions(): Promise<OutboxDeliveryAction[]> {
   return manifest.actions;
 }
 
-const ACTIVE_OUTBOX_STATES = new Set<OutboxDeliveryAction["state"]>([
-  "pending",
-  "syncing",
-  "failed",
-]);
+const ACTIVE_OUTBOX_STATES = OPEN_OUTBOX_STATES;
 
 export function hasPendingOutboxForSaida(idSaida: number): boolean {
   if (idSaida <= 0) return false;

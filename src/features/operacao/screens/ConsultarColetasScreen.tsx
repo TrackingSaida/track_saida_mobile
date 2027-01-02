@@ -25,7 +25,7 @@ import { radius, space } from "../../../theme/spacing";
 import { formatApiError } from "../../../utils/formatApiError";
 import { useAuthStore } from "../../../store/authStore";
 import {
-  isOwnerTipoBase,
+  trabalhaComSellers,
   ownerEntityLabel,
   ownerEntityLabelLower,
 } from "../../../utils/ownerLabels";
@@ -149,7 +149,7 @@ export default function ConsultarColetasScreen() {
   const colors = useThemeColors();
   const tones = useSemanticTones();
   const currentUser = useAuthStore((s) => s.currentUser);
-  const ownerTipoBase = isOwnerTipoBase(currentUser);
+  const ownerTipoBase = trabalhaComSellers(currentUser);
   const entidadeLabel = ownerEntityLabel(currentUser);
   const entidadeLabelLower = ownerEntityLabelLower(currentUser);
   const podeCorrigirRole = isAdminRole(currentUser?.role);
@@ -368,7 +368,7 @@ export default function ConsultarColetasScreen() {
       });
       const aColetar = multi ? null : (payload.resumo?.a_coletar ?? null);
       setResumoAColetar(aColetar);
-      if (!aColetar || !isOwnerTipoBase(currentUser)) {
+      if (!aColetar || !trabalhaComSellers(currentUser)) {
         setFiltro((atual) => (atual === "a_coletar" ? "todos" : atual));
       }
     } catch (error) {
@@ -376,7 +376,7 @@ export default function ConsultarColetasScreen() {
     } finally {
       setLoading(false);
     }
-  }, [currentUser?.role, currentUser?.tipo_owner, periodo.dataFim, periodo.dataInicio]);
+  }, [currentUser?.role, currentUser?.tipo_owner, currentUser?.clientes_modo, periodo.dataFim, periodo.dataInicio]);
 
   useFocusEffect(
     useCallback(() => {

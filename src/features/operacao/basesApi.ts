@@ -17,10 +17,10 @@ export async function listarBasesAtivas(): Promise<BaseItem[]> {
   });
   const list = Array.isArray(data) ? data : [];
   return list
-    .filter((b) => b && typeof b.base === "string" && b.base.trim().length > 0)
+    .filter((b) => b && b.id_base != null)
     .map((b) => ({
       id_base: Number(b.id_base),
-      base: String(b.base).trim(),
+      base: String(b.base || "").trim() || `#${Number(b.id_base)}`,
       sub_base: b.sub_base ?? null,
       ativo: b.ativo !== false,
       endereco_completo:

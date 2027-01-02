@@ -248,6 +248,16 @@ export async function enqueueColetaQuantidades(params: {
  * Volume de coleta com falha de sync nesta base.
  * Pending/syncing não bloqueiam Finalizar — a fila ordena volume → finalizar.
  */
+/** Finalizar desta base ainda na fila: a sessão seguinte espera o envio. */
+export function baseTemFinalizarColetaAberto(baseId: number): boolean {
+  return useOutboxStore.getState().openActions.some(
+    (a) =>
+      a.kind === "coleta_finalizar" &&
+      a.baseId === baseId &&
+      a.state !== "done"
+  );
+}
+
 export function baseTemVolumeColetaPendente(baseId: number): boolean {
   const actions = useOutboxStore.getState().actions;
   return actions.some(
@@ -284,7 +294,7 @@ export async function enqueueColetaFinalizar(params: {
   const clientActionId = params.clientActionId || createClientActionId();
 
   await useOutboxStore.getState().refresh();
-  const existing = useOutboxStore.getState().actions.find(
+  const existing = useOutboxStore.getState().openActions.find(
     (a) =>
       a.kind === "coleta_finalizar" &&
       a.state !== "done" &&

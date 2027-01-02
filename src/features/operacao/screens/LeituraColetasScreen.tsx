@@ -26,10 +26,10 @@ import ScreenHeaderBar from "../../../components/ScreenHeaderBar";
 import { useAuthStore } from "../../../store/authStore";
 import { usePhotoCaptureStore } from "../../../store/photoCaptureStore";
 import {
-  isOwnerTipoBase,
   ownerEntityArticle,
   ownerEntityLabel,
   ownerEntityLabelLower,
+  trabalhaComSellers,
 } from "../../../utils/ownerLabels";
 import {
   effectiveAvulsoExigeFoto,
@@ -60,6 +60,7 @@ import { listarBasesAtivas, type BaseItem } from "../basesApi";
 import { schemaCamposAvulso, type AvulsoCampoSchema } from "../saidasApi";
 import { isOnline } from "../../../services/outbox/networkStatus";
 import {
+  baseTemFinalizarColetaAberto,
   baseTemVolumeColetaPendente,
   enqueueColetaAvulso,
   enqueueColetaFinalizar,
@@ -81,6 +82,7 @@ import {
 import ColetaSituacaoBadge from "../components/ColetaSituacaoBadge";
 import ServicoCanalBadge from "../components/ServicoCanalBadge";
 import { basesParaSeletorColeta, hojeOperacaoLocal, ontemOperacaoLocal, labelGrupoSeletorColeta, situacaoColetaBadgeColors } from "../utils/coletaSituacaoUi";
+import { deveReabrirParticipacaoNaBase, statusAposFinalizarLocal } from "../utils/coletaReabertura";
 import type { ColetaStatusFiltro } from "../utils/coletaSituacaoUi";
 import {
   clientePermiteLancamentoColeta,
@@ -968,7 +970,7 @@ export default function LeituraColetasScreen() {
   }, []);
 
   const baseSelecionadaOk = base.trim().length > 0;
-  const ownerTipoBase = isOwnerTipoBase(currentUser);
+  const ownerTipoBase = trabalhaComSellers(currentUser);
   const entidadeLabel = ownerEntityLabel(currentUser);
   const entidadeLabelLower = ownerEntityLabelLower(currentUser);
   const entidadeArticle = ownerEntityArticle(currentUser);
@@ -1014,6 +1016,18 @@ export default function LeituraColetasScreen() {
   basesRef.current = bases;
   /** Espelho de totaisLocais para calcular delta em rollback/descarte do outbox. */
   const lastTotaisLocaisRef = useRef<TotaisColetaBase | null>(null);
+  /** 409 de base já coletada com situação local atrasada: a pergunta de acréscimo ainda precisa aparecer. */
+  const coletaFechadaNoServidorRef = useRef<number | null>(null);
+
+  const avisarFinalizarPendente = useCallback(async (baseId: number) => {
+    await useOutboxStore.getState().refresh();
+    if (!baseTemFinalizarColetaAberto(baseId)) return false;
+    Alert.alert(
+      "Aguarde o envio",
+      "A finalização desta base ainda está sendo enviada. Espere concluir para coletar de novo."
+    );
+    return true;
+  }, []);
 
   const podeVoltarPendente = useMemo(() => {
     if (!situacaoSelecionada?.participando || currentUserId == null || !situacaoSelecionada.id_execucao) {
@@ -1055,7 +1069,7 @@ export default function LeituraColetasScreen() {
         let merged = item;
         // Só pinta Coletada por finalizadaLocal depois que o finalizar saiu da outbox
         // (evita badge verde com item ainda pendente/failed na Fila).
-        const finalizarAberto = useOutboxStore.getState().actions.some(
+        const finalizarAberto = useOutboxStore.getState().openActions.some(
           (a) =>
             a.kind === "coleta_finalizar" &&
             a.baseId === item.base_id &&
@@ -1064,7 +1078,12 @@ export default function LeituraColetasScreen() {
         if (local?.finalizadaLocal && !finalizarAberto) {
           merged = {
             ...item,
-            status: local.modoFinalizar === "sem_volume" ? "sem_volume" : "coletado",
+            status: statusAposFinalizarLocal({
+              statusAtual: item.status,
+              participantes: item.participantes,
+              currentUserId,
+              modoFinalizar: local.modoFinalizar,
+            }),
             participando: false,
             id_execucao: local.idExecucao ?? item.id_execucao,
           };
@@ -1107,7 +1126,7 @@ export default function LeituraColetasScreen() {
       setSituacaoPorBaseId(porId);
       setSituacaoPorNome(porNome);
     },
-    []
+    [currentUserId]
   );
 
   const aplicarSnapshotOffline = useCallback(
@@ -1397,7 +1416,7 @@ export default function LeituraColetasScreen() {
   const baseIdSelecionada = baseSelecionada?.id_base;
   /** Fingerprint dos finalizar abertos — muda quando algum sai/entra na outbox. */
   const outboxFinalizarFingerprint = useOutboxStore((s) =>
-    s.actions
+    s.openActions
       .filter((a) => a.kind === "coleta_finalizar" && a.state !== "done" && a.baseId != null)
       .map((a) => `${a.baseId}:${a.actionId}:${a.state}`)
       .sort()
@@ -1407,19 +1426,23 @@ export default function LeituraColetasScreen() {
   const pintarColetadaSeFinalizarOk = useCallback((baseId: number) => {
     const localSnap =
       useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId[baseId];
-    const finalizarAberto = useOutboxStore.getState().actions.some(
+    const finalizarAberto = useOutboxStore.getState().openActions.some(
       (a) =>
         a.kind === "coleta_finalizar" &&
         a.baseId === baseId &&
         a.state !== "done"
     );
     if (!localSnap?.finalizadaLocal || finalizarAberto) return;
-    const nextStatus =
-      localSnap.modoFinalizar === "sem_volume" ? "sem_volume" : "coletado";
     const nextIdExec = localSnap.idExecucao;
     setSituacaoPorBaseId((prev) => {
       const atual = prev[baseId];
       if (!atual) return prev;
+      const nextStatus = statusAposFinalizarLocal({
+        statusAtual: atual.status,
+        participantes: atual.participantes,
+        currentUserId,
+        modoFinalizar: localSnap.modoFinalizar,
+      });
       if (atual.status === nextStatus && !atual.participando) return prev;
       return {
         ...prev,
@@ -1435,6 +1458,12 @@ export default function LeituraColetasScreen() {
       const entry = Object.entries(prev).find(([, s]) => s.base_id === baseId);
       if (!entry) return prev;
       const [nome, atual] = entry;
+      const nextStatus = statusAposFinalizarLocal({
+        statusAtual: atual.status,
+        participantes: atual.participantes,
+        currentUserId,
+        modoFinalizar: localSnap.modoFinalizar,
+      });
       if (atual.status === nextStatus && !atual.participando) return prev;
       return {
         ...prev,
@@ -1446,13 +1475,13 @@ export default function LeituraColetasScreen() {
         },
       };
     });
-  }, []);
+  }, [currentUserId]);
 
   const reverterFinalizarLocalNaUi = useCallback((baseId: number) => {
     setSituacaoPorBaseId((prev) => {
       const atual = prev[baseId];
       if (!atual) return prev;
-      if (atual.status !== "coletado" && atual.status !== "sem_volume") return prev;
+      if (atual.participando && atual.status === "em_coleta") return prev;
       return {
         ...prev,
         [baseId]: {
@@ -1466,7 +1495,7 @@ export default function LeituraColetasScreen() {
       const entry = Object.entries(prev).find(([, s]) => s.base_id === baseId);
       if (!entry) return prev;
       const [nome, atual] = entry;
-      if (atual.status !== "coletado" && atual.status !== "sem_volume") return prev;
+      if (atual.participando && atual.status === "em_coleta") return prev;
       return {
         ...prev,
         [nome]: {
@@ -1563,13 +1592,18 @@ export default function LeituraColetasScreen() {
   React.useEffect(() => {
     const estado = useColetaDaySnapshotStore.getState().snapshot?.estadoPorBaseId;
     if (!estado) return;
-    for (const [idStr, local] of Object.entries(estado)) {
-      if (!local?.finalizadaLocal) continue;
-      const baseId = Number(idStr);
-      if (!baseId) continue;
-      pintarColetadaSeFinalizarOk(baseId);
-    }
-  }, [outboxFinalizarFingerprint, pintarColetadaSeFinalizarOk]);
+    void (async () => {
+      if (await isOnline()) {
+        await carregarSituacao();
+      }
+      for (const [idStr, local] of Object.entries(estado)) {
+        if (!local?.finalizadaLocal) continue;
+        const baseId = Number(idStr);
+        if (!baseId) continue;
+        pintarColetadaSeFinalizarOk(baseId);
+      }
+    })();
+  }, [carregarSituacao, outboxFinalizarFingerprint, pintarColetadaSeFinalizarOk]);
 
   React.useEffect(() => {
     const discardedList = useColetaTransferPendingStore.getState().consumeLeiturasDescartadas();
@@ -1853,7 +1887,7 @@ export default function LeituraColetasScreen() {
         "Sem conexão",
         formatApiError(
           e,
-          `Carregue ${ownerTipoBase ? "os sellers" : "as bases"} com internet neste aparelho para usar offline.`
+          `Carregue ${ownerTipoBase ? "os " + entidadeLabelLower + "s" : "as bases"} com internet neste aparelho para usar offline.`
         )
       );
     } finally {
@@ -1944,7 +1978,7 @@ export default function LeituraColetasScreen() {
           // Sem lista útil (frio / só situação persistida): alerta — não aplicar snap com bases:[].
           Alert.alert(
             "Sem conexão",
-            `Carregue a lista de ${ownerTipoBaseRef.current ? "sellers" : "bases"} com internet neste aparelho para bipar offline.`
+            `Carregue a lista de ${ownerTipoBaseRef.current ? entidadeLabelLower + "s" : "bases"} com internet neste aparelho para bipar offline.`
           );
           return;
         }
@@ -1979,12 +2013,18 @@ export default function LeituraColetasScreen() {
         Alert.alert("Fora da agenda", MSG_FORA_AGENDA_COLETA);
         return;
       }
+      if (await avisarFinalizarPendente(item.id_base)) return;
 
       const statusFinalizado =
         situacaoAtual?.status === "coletado" || situacaoAtual?.status === "sem_volume";
+      const reabrirParticipacao = deveReabrirParticipacaoNaBase({
+        status: situacaoAtual?.status,
+        participando: situacaoAtual?.participando,
+      });
       const precisaAcrescentar =
-        Boolean(localEstado?.finalizadaLocal) ||
-        (Boolean(statusFinalizado) && dataOperacao >= hojeOperacaoLocal());
+        !reabrirParticipacao &&
+        (Boolean(localEstado?.finalizadaLocal) ||
+          (Boolean(statusFinalizado) && dataOperacao >= hojeOperacaoLocal()));
 
       if (precisaAcrescentar && !opts?.acrescentarConfirmado) {
         Alert.alert(
@@ -2088,6 +2128,7 @@ export default function LeituraColetasScreen() {
         if (idExec > 0) {
           await useColetaDaySnapshotStore.getState().patchEstadoBase(item.id_base, {
             idExecucao: idExec,
+            finalizadaLocal: false,
           });
         }
         await carregarSituacao();
@@ -2155,6 +2196,7 @@ export default function LeituraColetasScreen() {
       configColeta?.permite_leitura,
       currentUser,
       dataOperacao,
+      avisarFinalizarPendente,
       entidadeLabel,
       isRetroativo,
       liberarParticipacaoVaziaAtual,
@@ -2244,7 +2286,12 @@ export default function LeituraColetasScreen() {
   const coletaFinalizadaSemAcrescimo = coletaJaFinalizada && !emAcrescento;
 
   const pedirAcrescentarSeNecessario = useCallback((): Promise<boolean> => {
-    if (!coletaJaFinalizada || manualAcrescentar) return Promise.resolve(true);
+    const fechadaNoServidor =
+      baseSelecionada?.id_base != null &&
+      coletaFechadaNoServidorRef.current === baseSelecionada.id_base;
+    if ((!coletaJaFinalizada && !fechadaNoServidor) || manualAcrescentar) {
+      return Promise.resolve(true);
+    }
     return new Promise((resolve) => {
       Alert.alert(
         `${entidadeLabel} já finalizada`,
@@ -2264,6 +2311,7 @@ export default function LeituraColetasScreen() {
                     finalizadaLocal: false,
                   });
                 }
+                coletaFechadaNoServidorRef.current = null;
                 setManualAcrescentar(true);
                 resolve(true);
               })();
@@ -2282,28 +2330,95 @@ export default function LeituraColetasScreen() {
       Alert.alert("Fora da agenda", MSG_FORA_AGENDA_COLETA);
       return false;
     }
-    if (
-      situacaoSelecionada?.participando ||
-      situacaoSelecionada?.status === "coletado" ||
-      situacaoSelecionada?.status === "sem_volume" ||
-      situacaoSelecionada?.status === "em_coleta"
-    ) {
+    if (await avisarFinalizarPendente(baseSelecionada.id_base)) return false;
+    if (situacaoSelecionada?.participando) {
       if (!isRetroativo) return true;
-      // Retroativo: garante reabertura da participação mesmo se já coletada.
     }
+    if (
+      !isRetroativo &&
+      (situacaoSelecionada?.status === "coletado" ||
+        situacaoSelecionada?.status === "sem_volume")
+    ) {
+      return true;
+    }
+    // Base ainda Em coleta e participação própria encerrada: reabre no iniciar.
     const metodo: "codigo" | "coleta_manual" =
       (configColeta?.permite_leitura ?? permiteLeituraColeta(currentUser)) ? "codigo" : "coleta_manual";
-    try {
-      await iniciarColetaOperacional(baseSelecionada.id_base, {
+    const iniciar = async (ajudar: boolean) => {
+      const exec = await iniciarColetaOperacional(baseSelecionada.id_base, {
         metodo,
-        ajudar: isRetroativo,
+        ajudar: ajudar || isRetroativo,
         ...(isRetroativo ? { data_operacao: dataOperacao } : {}),
       });
+      const idExec = Number(exec?.id_execucao) || 0;
+      await useColetaDaySnapshotStore.getState().patchEstadoBase(baseSelecionada.id_base, {
+        ...(idExec > 0 ? { idExecucao: idExec } : {}),
+        finalizadaLocal: false,
+      });
+      coletaFechadaNoServidorRef.current = null;
       await carregarSituacao();
+    };
+    try {
+      await iniciar(false);
     } catch (error) {
-      const axiosError = error as { response?: { status?: number } };
+      const axiosError = error as {
+        response?: { status?: number; data?: { detail?: unknown } };
+      };
       if (axiosError?.response?.status === 422) {
         Alert.alert("Fora da agenda", formatApiError(error, MSG_FORA_AGENDA_COLETA));
+        void carregarSituacao();
+        return false;
+      }
+      if (axiosError?.response?.status === 409) {
+        const detail = axiosError.response?.data?.detail;
+        const parsed = parseApiDetailObject(detail);
+        const msg = formatApiError(error, "Não foi possível iniciar a coleta.");
+        if (parsed && Boolean(parsed.pode_ajudar) && !isRetroativo) {
+          const nomes = Array.isArray(parsed.participantes)
+            ? parsed.participantes.filter((p): p is string => typeof p === "string").join(", ")
+            : "";
+          return await new Promise<boolean>((resolve) => {
+            Alert.alert(
+              "Base em coleta",
+              (typeof parsed.mensagem === "string" && parsed.mensagem) ||
+                `Esta base já está em coleta por ${nomes || "outro usuário"}. Deseja ajudar?`,
+              [
+                {
+                  text: "Não",
+                  style: "cancel",
+                  onPress: () => {
+                    void carregarSituacao();
+                    resolve(false);
+                  },
+                },
+                {
+                  text: "Ajudar",
+                  onPress: () => {
+                    void (async () => {
+                      try {
+                        await iniciar(true);
+                        resolve(true);
+                      } catch (erroAjudar) {
+                        Alert.alert(
+                          "Atenção",
+                          formatApiError(erroAjudar, "Não foi possível iniciar a coleta.")
+                        );
+                        void carregarSituacao();
+                        resolve(false);
+                      }
+                    })();
+                  },
+                },
+              ]
+            );
+          });
+        }
+        if (/já foi coletad/i.test(msg)) {
+          coletaFechadaNoServidorRef.current = baseSelecionada.id_base;
+          await carregarSituacao();
+          return true;
+        }
+        Alert.alert("Atenção", msg);
         void carregarSituacao();
         return false;
       }
@@ -2311,6 +2426,7 @@ export default function LeituraColetasScreen() {
     }
     return true;
   }, [
+    avisarFinalizarPendente,
     baseSelecionada,
     carregarSituacao,
     configColeta?.permite_leitura,
@@ -2400,7 +2516,9 @@ export default function LeituraColetasScreen() {
     const podeAcrescentar = await pedirAcrescentarSeNecessario();
     if (!podeAcrescentar) return;
     if (!manualAcrescentar) {
-      setManualAcrescentar(isRetroativo && totaisColeta.total > 0);
+      const meu = situacaoSelecionada?.participantes?.find((p) => p.user_id === currentUserId);
+      const volumeProprio = (Number(meu?.total) || 0) > 0;
+      setManualAcrescentar(volumeProprio || (isRetroativo && totaisColeta.total > 0));
     }
     setGQtd({});
     setGAberto(false);
@@ -2415,12 +2533,14 @@ export default function LeituraColetasScreen() {
     entidadeArticle,
     entidadeLabel,
     entidadeLabelLower,
+    currentUserId,
     garantirColetaIniciada,
     isRetroativo,
     manualAcrescentar,
     ownerTipoBase,
     pedirAcrescentarSeNecessario,
     podeDefinirTamanho,
+    situacaoSelecionada?.participantes,
     totaisColeta.total,
   ]);
 
@@ -2448,6 +2568,7 @@ export default function LeituraColetasScreen() {
 
   const salvarQuantidades = useCallback(async () => {
     if (!baseSelecionada) return;
+    if (await avisarFinalizarPendente(baseSelecionada.id_base)) return;
     const numero = (value: string) => {
       const n = Number.parseInt(String(value || "0").replace(/\D/g, ""), 10);
       return Number.isFinite(n) && n > 0 ? n : 0;
@@ -2560,6 +2681,7 @@ export default function LeituraColetasScreen() {
     quantidadeAvulso,
     quantidadeFlex,
     quantidadeShopee,
+    avisarFinalizarPendente,
     pushFeedback,
     semVolume,
     totaisColeta.total,
@@ -2618,7 +2740,12 @@ export default function LeituraColetasScreen() {
                     ...prev,
                     [baseSelecionada.id_base]: {
                       ...atual,
-                      status: "sem_volume",
+                      status: statusAposFinalizarLocal({
+                        statusAtual: atual.status,
+                        participantes: atual.participantes,
+                        currentUserId,
+                        modoFinalizar: "sem_volume",
+                      }),
                       participando: false,
                     },
                   };
@@ -2639,6 +2766,7 @@ export default function LeituraColetasScreen() {
   }, [
     baseJaTemVolumeConhecido,
     baseSelecionada,
+    currentUserId,
     dataOperacao,
     entidadeArticle,
     entidadeLabelLower,
@@ -2865,6 +2993,9 @@ export default function LeituraColetasScreen() {
         return;
       }
 
+      const baseIdPendente = baseSelecionada?.id_base;
+      if (baseIdPendente && (await avisarFinalizarPendente(baseIdPendente))) return;
+
       const podeAcrescentar = await pedirAcrescentarSeNecessario();
       if (!podeAcrescentar) return;
 
@@ -2941,7 +3072,7 @@ export default function LeituraColetasScreen() {
         scanLocked.current = false;
         Alert.alert(
           "Sem conexão",
-          `Carregue a lista de ${ownerTipoBase ? "sellers" : "bases"} com internet neste aparelho para bipar offline.`
+          `Carregue a lista de ${ownerTipoBase ? entidadeLabelLower + "s" : "bases"} com internet neste aparelho para bipar offline.`
         );
         return;
       }
@@ -3021,6 +3152,7 @@ export default function LeituraColetasScreen() {
       ignorarColeta,
       incrementarServicoTotais,
       ownerTipoBase,
+      avisarFinalizarPendente,
       pedirAcrescentarSeNecessario,
       podeLerColeta,
       pushFeedback,
@@ -3051,6 +3183,10 @@ export default function LeituraColetasScreen() {
           `Selecione ${entidadeArticle} ${entidadeLabelLower} antes de lançar o avulso.`
         );
       }
+      const ok = await garantirColetaIniciada();
+      if (!ok) return;
+      const podeAcrescentar = await pedirAcrescentarSeNecessario();
+      if (!podeAcrescentar) return;
       setLoading(true);
       try {
         const online = await isOnline();
@@ -3170,6 +3306,8 @@ export default function LeituraColetasScreen() {
       dataOperacao,
       entidadeLabelLower,
       entidadeArticle,
+      garantirColetaIniciada,
+      pedirAcrescentarSeNecessario,
       isRetroativo,
       pushFeedback,
     ]
@@ -3628,6 +3766,8 @@ export default function LeituraColetasScreen() {
                   void (async () => {
                     const ok = await garantirColetaIniciada();
                     if (!ok) return;
+                    const podeAcrescentar = await pedirAcrescentarSeNecessario();
+                    if (!podeAcrescentar) return;
                     setModoLeitorFisico(false);
                     setModoManual(true);
                     setCameraAtiva(true);
@@ -3696,6 +3836,10 @@ export default function LeituraColetasScreen() {
                     Alert.alert("Importar arquivo", "É preciso estar online para importar a planilha.");
                     return;
                   }
+                  const ok = await garantirColetaIniciada();
+                  if (!ok) return;
+                  const podeAcrescentar = await pedirAcrescentarSeNecessario();
+                  if (!podeAcrescentar) return;
                   setImportModalVisible(true);
                 })();
               }}
