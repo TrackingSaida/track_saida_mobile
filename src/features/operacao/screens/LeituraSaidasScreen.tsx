@@ -44,11 +44,14 @@ import {
   lerSaidaAdmin,
   lancarAvulso,
   listMotoboysOperacao,
+  listBasesQueEntregam,
   updateSaidaAdmin,
   confirmarNovaSaidaMesmoEntregadorAdmin,
   type MotoboyItem,
+  type BaseQueEntregaItem,
   type AvulsoPendenteItem,
 } from "../saidasApi";
+import { trabalhaComBases } from "../../../utils/ownerLabels";
 import {
   confirmarLeituraStaff,
   getConferenciaDetalhe,
@@ -150,6 +153,8 @@ type StatusLeituraSaida = "sucesso" | "nao_coletado" | "erro" | "alterado" | "re
 
 type FeedbackTipo = "sucesso" | "nao_coletado" | "alterado" | "erro" | "duplicado" | "info";
 
+type DestinoLeituraTipo = "motoboy" | "base";
+
 interface LeituraSaidaItem {
   codigo: string;
   /** Rótulo amigável (avulso); se ausente, a UI usa `codigo`. */
@@ -158,10 +163,29 @@ interface LeituraSaidaItem {
   /** Motivo amigável (erros da sessão). */
   motivo?: string | null;
   entregador: string;
-  /** Motoboy para o qual a leitura foi contada (igual à web: duplicidade por entregador+código). */
+  /** Destino da leitura (motoboy ou base parceira). */
   motoboyId: number;
+  destinoTipo?: DestinoLeituraTipo;
   status: StatusLeituraSaida;
   id_saida?: number;
+}
+
+function payloadDestinoSaida(
+  tipo: DestinoLeituraTipo,
+  id: number,
+  nome: string
+): { motoboy_id?: number; entregador?: string; repasse_base_id?: number } {
+  if (tipo === "base") return { repasse_base_id: id };
+  return { motoboy_id: id, entregador: nome };
+}
+
+function leituraDoDestinoAtual(
+  item: Pick<LeituraSaidaItem, "motoboyId" | "destinoTipo">,
+  destinoTipo: DestinoLeituraTipo,
+  destinoId: number | null
+): boolean {
+  if (destinoId == null) return false;
+  return item.motoboyId === destinoId && (item.destinoTipo || "motoboy") === destinoTipo;
 }
 
 function textoCodigoLeitura(item: Pick<LeituraSaidaItem, "codigo" | "codigoExibicao">): string {
@@ -279,6 +303,7 @@ interface ConflitoTrocaEntregador {
   usuarioRegistro: string;
   novoEntregador: string;
   motoboyId: number;
+  destinoTipo?: DestinoLeituraTipo;
   servico?: string | null;
 }
 
@@ -289,6 +314,7 @@ interface ConflitoLeituraDiaAnterior {
   motoboyNome: string;
   novoEntregador: string;
   motoboyId: number;
+  destinoTipo?: DestinoLeituraTipo;
 }
 
 function uniqueCodigosLeitura(items: LeituraSaidaItem[]): string[] {
@@ -400,8 +426,12 @@ export default function LeituraSaidasScreen() {
   const photoCaptureActive = usePhotoCaptureStore((s) => s.hardwareBusy);
   const [permission, requestPermission] = useCameraPermissions();
   const [motoboys, setMotoboys] = useState<MotoboyItem[]>([]);
+  const [basesQueEntregam, setBasesQueEntregam] = useState<BaseQueEntregaItem[]>([]);
+  const [destinoTipo, setDestinoTipo] = useState<DestinoLeituraTipo>("motoboy");
   const [motoboyId, setMotoboyId] = useState<number | null>(null);
   const [motoboyNome, setMotoboyNome] = useState("");
+  const destinoEhBase = destinoTipo === "base" && motoboyId != null;
+  const motoboySessaoId = destinoEhBase ? null : motoboyId;
   const [sessaoServidor, setSessaoServidor] = useState<SessaoServidorLeitura>(SESSAO_SERVIDOR_VAZIA);
   const [totaisDiaMotoboy, setTotaisDiaMotoboy] = useState<TotaisDiaMotoboy>(TOTAIS_DIA_VAZIO);
   const [codigoInput, setCodigoInput] = useState("");
@@ -965,8 +995,11 @@ export default function LeituraSaidasScreen() {
   const podeLancarAvulso = effectivePodeCriarAvulsoSaida(currentUser);
   const exigeSelecaoAvulso = ownerExigeSelecaoAvulso(currentUser);
   const motoboySelecionado = useMemo(
-    () => motoboys.find((m) => m.id_motoboy === motoboyId) ?? null,
-    [motoboys, motoboyId]
+    () =>
+      destinoTipo === "motoboy"
+        ? motoboys.find((m) => m.id_motoboy === motoboyId) ?? null
+        : null,
+    [destinoTipo, motoboys, motoboyId]
   );
   const avulsoExigeFoto = effectiveAvulsoExigeFoto(currentUser, motoboySelecionado);
   const avulsoPermitirFotos = effectiveAvulsoPermitirFotos(currentUser, motoboySelecionado);
@@ -1005,8 +1038,8 @@ export default function LeituraSaidasScreen() {
 
   const leiturasDoMotoboy = useMemo(() => {
     if (motoboyId == null) return [];
-    return leituras.filter((l) => l.motoboyId === motoboyId);
-  }, [leituras, motoboyId]);
+    return leituras.filter((l) => leituraDoDestinoAtual(l, destinoTipo, motoboyId));
+  }, [leituras, motoboyId, destinoTipo]);
 
   const totalSucesso = useMemo(
     () => leiturasDoMotoboy.filter((l) => l.status === "sucesso").length,
@@ -1047,8 +1080,8 @@ export default function LeituraSaidasScreen() {
     [leiturasDoMotoboy]
   );
 
-  const conferenciaHabilitada = effectiveConferenciaSaida(currentUser);
-  const fluxoSessaoAtivo = effectiveConfirmacaoSaidaSessoes(currentUser);
+  const conferenciaHabilitada = effectiveConferenciaSaida(currentUser) && !destinoEhBase;
+  const fluxoSessaoAtivo = effectiveConfirmacaoSaidaSessoes(currentUser) && !destinoEhBase;
   const bloquearSaidaSemColeta = currentUser?.bloquear_saida_sem_coleta === true;
   const sessaoConfirmada = useStaffScanSessionStore((s) => s.confirmada);
   const sessaoAbertaNoServidor =
@@ -1133,7 +1166,7 @@ export default function LeituraSaidasScreen() {
   const totalLeiturasRemoviveis = itensRemoviveisHoje.length;
 
   const confirmadoAtual: ConfirmadoMotoboyResumo | null =
-    motoboyId != null ? confirmadoPorMotoboy[motoboyId] ?? null : null;
+    motoboySessaoId != null ? confirmadoPorMotoboy[motoboySessaoId] ?? null : null;
 
   const aplicarResumoConfirmado = useCallback((motoboyKey: number, res: ConfirmarLeituraResult) => {
     // Após finalizar, o agregado do dia vem de getConferenciaDetalhe (sem sessao_id).
@@ -1209,21 +1242,32 @@ export default function LeituraSaidasScreen() {
   );
 
   useEffect(() => {
-    if (motoboyId == null || !conferenciaHabilitada) return;
-    void carregarConfirmadoMotoboy(motoboyId);
-  }, [motoboyId, conferenciaHabilitada, carregarConfirmadoMotoboy]);
+    if (motoboySessaoId == null || !conferenciaHabilitada) return;
+    void carregarConfirmadoMotoboy(motoboySessaoId);
+  }, [motoboySessaoId, conferenciaHabilitada, carregarConfirmadoMotoboy]);
 
   const fetchMotoboys = useCallback(async () => {
     setCarregandoMotoboys(true);
     try {
       const data = await listMotoboysOperacao();
       setMotoboys(data);
+      if (trabalhaComBases(currentUser)) {
+        try {
+          const bases = await listBasesQueEntregam();
+          setBasesQueEntregam(bases);
+        } catch {
+          setBasesQueEntregam([]);
+          Alert.alert("Aviso", "Não foi possível carregar as bases que entregam.");
+        }
+      } else {
+        setBasesQueEntregam([]);
+      }
     } catch {
-      Alert.alert("Erro", "Falha ao carregar lista de motoboys.");
+      Alert.alert("Erro", "Falha ao carregar destinos da leitura.");
     } finally {
       setCarregandoMotoboys(false);
     }
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     void fetchMotoboys();
@@ -1237,6 +1281,7 @@ export default function LeituraSaidasScreen() {
     const s = useStaffScanSessionStore.getState();
     if (s.motoboyId != null) {
       skipNextSyncRef.current = true;
+      setDestinoTipo("motoboy");
       setMotoboyId(s.motoboyId);
       setMotoboyNome(s.motoboyNome);
       if (s.leituras.length > 0) {
@@ -1252,12 +1297,13 @@ export default function LeituraSaidasScreen() {
       skipNextSyncRef.current = false;
       return;
     }
+    if (destinoTipo === "base") return;
     useStaffScanSessionStore.getState().syncSession({
       motoboyId,
       motoboyNome,
       leituras,
     });
-  }, [motoboyId, motoboyNome, leituras]);
+  }, [destinoTipo, motoboyId, motoboyNome, leituras]);
 
   useEffect(() => {
     return () => {
@@ -1297,10 +1343,10 @@ export default function LeituraSaidasScreen() {
     setModoManual(false);
     setCameraAtiva(false);
     setOpcoesCameraAbertas(false);
-    if (fluxoSessaoAtivo && motoboyId != null) {
-      recuperarSessaoAposRemocaoRef.current(motoboyId);
+    if (fluxoSessaoAtivo && motoboySessaoId != null) {
+      recuperarSessaoAposRemocaoRef.current(motoboySessaoId);
     }
-  }, [fluxoSessaoAtivo, motoboyId]);
+  }, [fluxoSessaoAtivo, motoboySessaoId]);
 
   const abrirCameraExplicito = useCallback(() => {
     suppressAutoCameraRef.current = false;
@@ -1309,7 +1355,7 @@ export default function LeituraSaidasScreen() {
 
   const abrirLeituras = useCallback(() => {
     if (motoboyId == null || !motoboyNome) {
-      Alert.alert("Motoboy", "Selecione um motoboy para ver as leituras.");
+      Alert.alert("Destino", "Selecione um motoboy ou uma base que entrega.");
       return;
     }
     if (cameraAtiva) {
@@ -1327,7 +1373,8 @@ export default function LeituraSaidasScreen() {
         titulo: "Leituras",
         subtitulo: `${motoboyNome || "Motoboy"} · hoje`,
         items,
-        motoboyId: motoboyId ?? undefined,
+        motoboyId: destinoEhBase ? undefined : motoboyId ?? undefined,
+        repasseBaseId: destinoEhBase ? motoboyId ?? undefined : undefined,
       },
       {
         onRemovido: (event) => {
@@ -1354,7 +1401,7 @@ export default function LeituraSaidasScreen() {
               return String(item.codigo || "").trim().toUpperCase() !== code;
             })
           );
-          if (motoboyId) recuperarSessaoAposRemocaoRef.current(motoboyId);
+          if (motoboySessaoId) recuperarSessaoAposRemocaoRef.current(motoboySessaoId);
         },
       }
     );
@@ -1362,8 +1409,10 @@ export default function LeituraSaidasScreen() {
   }, [
     cameraAtiva,
     itensRemoviveisHoje,
+    destinoEhBase,
     motoboyId,
     motoboyNome,
+    motoboySessaoId,
     navigation,
   ]);
 
@@ -1437,29 +1486,42 @@ export default function LeituraSaidasScreen() {
     void recuperarSessaoDoServidor(id);
   };
 
-  const aplicarMotoboySelecionado = useCallback(
-    (item: MotoboyItem) => {
+  const bloquearTrocaDestino = useCallback(() => {
       const store = useStaffScanSessionStore.getState();
       const sessaoAbertaDesteMotoboy =
         fluxoSessaoAtivo &&
-        store.motoboyId === motoboyId &&
+        store.motoboyId === motoboySessaoId &&
         sessaoServidor.status === "ABERTA" &&
         sessaoServidor.total > 0;
       if (
         conferenciaHabilitada &&
         store.motoboyId != null &&
-        store.motoboyId !== item.id_motoboy &&
         (!store.podeTrocarMotoboy() || sessaoAbertaDesteMotoboy)
       ) {
         Alert.alert(
           "Finalize a leitura",
-          "Há leituras nesta sessão. Finalize a leitura antes de trocar de motoboy."
+          "Há leituras nesta sessão. Finalize a leitura antes de trocar o destino."
         );
-        return;
+        return true;
       }
+      return false;
+    }, [
+      conferenciaHabilitada,
+      fluxoSessaoAtivo,
+      motoboySessaoId,
+      sessaoServidor.status,
+      sessaoServidor.total,
+    ]);
+
+  const aplicarMotoboySelecionado = useCallback(
+    (item: MotoboyItem) => {
+      const store = useStaffScanSessionStore.getState();
+      const mesmoMotoboy = destinoTipo === "motoboy" && motoboyId === item.id_motoboy;
+      if (!mesmoMotoboy && bloquearTrocaDestino()) return;
+      setDestinoTipo("motoboy");
       setMotoboyId(item.id_motoboy);
       setMotoboyNome(item.nome);
-      if (store.motoboyId !== item.id_motoboy) {
+      if (store.motoboyId !== item.id_motoboy || destinoTipo === "base") {
         setLeituras([]);
         setSessaoFinalizadaSnap(null);
         setSessaoServidor(SESSAO_SERVIDOR_VAZIA);
@@ -1470,19 +1532,39 @@ export default function LeituraSaidasScreen() {
       void recuperarSessaoDoServidor(item.id_motoboy);
       suppressAutoCameraRef.current = false;
     },
-    [conferenciaHabilitada, fluxoSessaoAtivo, motoboyId, recuperarSessaoDoServidor, sessaoServidor.status, sessaoServidor.total]
+    [bloquearTrocaDestino, destinoTipo, motoboyId, recuperarSessaoDoServidor]
+  );
+
+  const aplicarBaseSelecionada = useCallback(
+    (item: BaseQueEntregaItem) => {
+      const mesmoDestino = destinoTipo === "base" && motoboyId === item.id_base;
+      if (!mesmoDestino && bloquearTrocaDestino()) return;
+      setDestinoTipo("base");
+      setMotoboyId(item.id_base);
+      setMotoboyNome(item.base);
+      if (!mesmoDestino) {
+        setLeituras([]);
+        setSessaoFinalizadaSnap(null);
+        setSessaoServidor(SESSAO_SERVIDOR_VAZIA);
+        setTotaisDiaMotoboy(TOTAIS_DIA_VAZIO);
+        setItensDiaRemoviveis([]);
+      }
+      setModalSelecaoMotoboyVisible(false);
+      suppressAutoCameraRef.current = false;
+    },
+    [bloquearTrocaDestino, destinoTipo, motoboyId]
   );
 
   useFocusEffect(
     useCallback(() => {
-      if (motoboyId == null) return;
-      void recuperarSessaoDoServidor(motoboyId);
-    }, [motoboyId, recuperarSessaoDoServidor])
+      if (motoboySessaoId == null) return;
+      void recuperarSessaoDoServidor(motoboySessaoId);
+    }, [motoboySessaoId, recuperarSessaoDoServidor])
   );
 
   const handleConfirmarLeitura = useCallback(async () => {
-    if (!motoboyId || !motoboyNome) {
-      pushFeedback("info", "Selecione um motoboy.");
+    if (!motoboySessaoId || !motoboyNome) {
+      pushFeedback("info", "A conferência de saída vale só para motoboy.");
       return;
     }
     if (!fluxoSessaoAtivo && totalValidas <= 0) {
@@ -1506,7 +1588,7 @@ export default function LeituraSaidasScreen() {
 
       if (fluxoSessaoAtivo) {
         try {
-          const sessao = await recuperarSessaoAbertaStaff(motoboyId);
+          const sessao = await recuperarSessaoAbertaStaff(motoboySessaoId);
           const aplicada = aplicarSessaoServidor(sessao);
           if (aplicada?.id != null && aplicada.total > 0) {
             sessaoId = aplicada.id;
@@ -1534,7 +1616,7 @@ export default function LeituraSaidasScreen() {
       }
 
       const res = await confirmarLeituraStaff({
-        motoboyId,
+        motoboyId: motoboySessaoId,
         dataRef: dataRefHojeLocal(),
         ...(usarCaminhoSessao
           ? { sessaoId: sessaoId ?? undefined, versao: sessaoVersao }
@@ -1556,9 +1638,9 @@ export default function LeituraSaidasScreen() {
       setLeituras([]);
       setSessaoServidor(SESSAO_SERVIDOR_VAZIA);
       useStaffScanSessionStore.getState().setSessaoId(null, null);
-      aplicarResumoConfirmado(motoboyId, res);
-      void carregarConfirmadoMotoboy(motoboyId);
-      void recuperarSessaoDoServidor(motoboyId);
+      aplicarResumoConfirmado(motoboySessaoId, res);
+      void carregarConfirmadoMotoboy(motoboySessaoId);
+      void recuperarSessaoDoServidor(motoboySessaoId);
       // Volta à tela principal de registrar saída (sem precisar Fechar o scan).
       fecharCamera();
       pushFeedback(
@@ -1572,7 +1654,7 @@ export default function LeituraSaidasScreen() {
     } catch (err) {
       const code = codigoErroAxios(err);
       if (code === "SESSAO_VERSAO_CONFLITO") {
-        if (motoboyId) void recuperarSessaoDoServidor(motoboyId);
+        if (motoboySessaoId) void recuperarSessaoDoServidor(motoboySessaoId);
         pushFeedback("info", "A leitura mudou. Atualizamos a sessão. Finalize outra vez.");
         return;
       }
@@ -1589,7 +1671,7 @@ export default function LeituraSaidasScreen() {
       setConfirmandoLeitura(false);
     }
   }, [
-    motoboyId,
+    motoboySessaoId,
     motoboyNome,
     totalValidas,
     totalSucesso,
@@ -1678,12 +1760,12 @@ export default function LeituraSaidasScreen() {
     const set = new Set<string>();
     if (!motoboyId) return set;
     leituras.forEach((l) => {
-      if (l.motoboyId !== motoboyId || l.status === "erro") return;
+      if (!leituraDoDestinoAtual(l, destinoTipo, motoboyId) || l.status === "erro") return;
       const code = String(l.codigo || "").trim().toUpperCase();
       if (code) set.add(code);
     });
     return set;
-  }, [leituras, motoboyId]);
+  }, [leituras, motoboyId, destinoTipo]);
 
   const processarLeitura = useCallback(
     async (
@@ -1696,7 +1778,7 @@ export default function LeituraSaidasScreen() {
         return;
       }
       if (!motoboyId || !motoboyNome) {
-        pushFeedback("info", "Selecione um motoboy para iniciar as leituras.");
+        pushFeedback("info", "Selecione um motoboy ou uma base que entrega para iniciar as leituras.");
         return;
       }
 
@@ -1719,7 +1801,7 @@ export default function LeituraSaidasScreen() {
       // Sempre debounce do texto bruto (evita loop com QR parado no frame).
       if (isRecentlyScanned(rawStr)) return;
       if (!qrCompletoMl && isRecentlyScanned(c)) {
-        if (shouldNotifyDuplicate(`frame:${motoboyId}:${codeKey}`)) {
+        if (shouldNotifyDuplicate(`frame:${destinoTipo}:${motoboyId}:${codeKey}`)) {
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
           pushFeedback("duplicado", "Código já está em processamento.", codeKey);
@@ -1729,10 +1811,16 @@ export default function LeituraSaidasScreen() {
       if (qrCompletoMl && qrUpgradeEnviado.has(codeKey)) return;
 
       if (!qrCompletoMl && codigosLidosSessaoMotoboy.has(codeKey)) {
-        if (shouldNotifyDuplicate(`sess:${motoboyId}:${codeKey}`)) {
+        if (shouldNotifyDuplicate(`sess:${destinoTipo}:${motoboyId}:${codeKey}`)) {
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          pushFeedback("duplicado", "Já registrado para este motoboy nesta sessão.", codeKey);
+          pushFeedback(
+            "duplicado",
+            destinoTipo === "base"
+              ? "Já registrado para esta base nesta sessão."
+              : "Já registrado para este motoboy nesta sessão.",
+            codeKey
+          );
         }
         return;
       }
@@ -1742,13 +1830,19 @@ export default function LeituraSaidasScreen() {
       scanLocked.current = true;
 
       const jaLidoPorEsteMotoboy = leituras.some(
-        (l) => l.motoboyId === motoboyId && l.codigo === c && l.status !== "erro"
+        (l) => leituraDoDestinoAtual(l, destinoTipo, motoboyId) && l.codigo === c && l.status !== "erro"
       );
       if (!qrCompletoMl && jaLidoPorEsteMotoboy) {
         scanLocked.current = false;
         playSound("warn");
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        pushFeedback("duplicado", "Já registrado para este motoboy nesta sessão.", c);
+        pushFeedback(
+          "duplicado",
+          destinoTipo === "base"
+            ? "Já registrado para esta base nesta sessão."
+            : "Já registrado para este motoboy nesta sessão.",
+          c
+        );
         return;
       }
       const soUpgradeQr = qrCompletoMl && jaLidoPorEsteMotoboy;
@@ -1760,8 +1854,7 @@ export default function LeituraSaidasScreen() {
       setLoading(true);
       try {
         const res = await lerSaidaAdmin({
-          motoboy_id: motoboyId,
-          entregador: motoboyNome,
+          ...payloadDestinoSaida(destinoTipo, motoboyId, motoboyNome),
           codigo: c,
           servico: cls.servico,
           qr_payload_raw: cls.qr_payload_raw,
@@ -1807,7 +1900,7 @@ export default function LeituraSaidasScreen() {
               return next;
             });
           }
-          if (!totaisDiaMotoboy.carregado || !tinhaSessaoSincronizada) {
+          if (!destinoEhBase && (!totaisDiaMotoboy.carregado || !tinhaSessaoSincronizada)) {
             void recuperarSessaoDoServidor(motoboyId);
           }
           const store = useStaffScanSessionStore.getState();
@@ -1836,7 +1929,7 @@ export default function LeituraSaidasScreen() {
               else next.avulso += 1;
               return next;
             });
-          } else {
+          } else if (!destinoEhBase) {
             void recuperarSessaoDoServidor(motoboyId);
           }
         }
@@ -1848,7 +1941,7 @@ export default function LeituraSaidasScreen() {
           null;
 
         const apiMb = res.motoboy_id;
-        if (apiMb != null && Number(apiMb) !== Number(motoboyId)) {
+        if (!destinoEhBase && apiMb != null && Number(apiMb) !== Number(motoboyId)) {
           setConflito({
             codigo: c,
             idSaida: res.id_saida ?? 0,
@@ -1856,6 +1949,7 @@ export default function LeituraSaidasScreen() {
             usuarioRegistro: res.username ?? "—",
             novoEntregador: motoboyNome,
             motoboyId,
+            destinoTipo,
             servico: servicoEfetivo,
           });
           playSound("warn");
@@ -1872,6 +1966,7 @@ export default function LeituraSaidasScreen() {
           servico: servicoEfetivo,
           entregador: motoboyNome,
           motoboyId,
+          destinoTipo,
           status: statusBackend === "Não Coletado" ? "nao_coletado" : "sucesso",
           id_saida: idSaidaNum > 0 ? idSaidaNum : undefined,
         };
@@ -1951,11 +2046,18 @@ export default function LeituraSaidasScreen() {
             usuarioRegistro,
             novoEntregador: motoboyNome,
             motoboyId,
+            destinoTipo,
             servico: inferServicoSaida(c),
           });
           playSound("warn");
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          pushFeedback("info", "Já saiu com outro motoboy. Confirme a troca.", c);
+          pushFeedback(
+            "info",
+            destinoTipo === "base"
+              ? "Já saiu com outro destino. Confirme a troca."
+              : "Já saiu com outro motoboy. Confirme a troca.",
+            c
+          );
           return;
         }
 
@@ -1971,6 +2073,7 @@ export default function LeituraSaidasScreen() {
               motoboyNome: motoboyNomeAnterior,
               novoEntregador: motoboyNome,
               motoboyId,
+              destinoTipo,
             });
             playSound("warn");
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -1996,6 +2099,7 @@ export default function LeituraSaidasScreen() {
               motivo: motivoEntrada,
               entregador: motoboyNome,
               motoboyId,
+              destinoTipo,
               status: "erro",
             },
           ]);
@@ -2013,6 +2117,7 @@ export default function LeituraSaidasScreen() {
                 motivo: motivoBloqueio,
                 entregador: motoboyNome,
                 motoboyId,
+                destinoTipo,
                 status: "erro",
               },
             ]);
@@ -2035,8 +2140,7 @@ export default function LeituraSaidasScreen() {
                     try {
                       setLoading(true);
                       const resNc = await lerSaidaAdmin({
-                        motoboy_id: motoboyId,
-                        entregador: motoboyNome,
+                        ...payloadDestinoSaida(destinoTipo, motoboyId, motoboyNome),
                         codigo: c,
                         servico: cls.servico,
                         qr_payload_raw: cls.qr_payload_raw,
@@ -2057,6 +2161,7 @@ export default function LeituraSaidasScreen() {
                           servico: servicoNc,
                           entregador: motoboyNome,
                           motoboyId,
+                          destinoTipo,
                           status: "nao_coletado",
                         },
                       ]);
@@ -2084,6 +2189,7 @@ export default function LeituraSaidasScreen() {
               motivo: motivoFinalizado,
               entregador: motoboyNome,
               motoboyId,
+              destinoTipo,
               status: "erro",
             },
           ]);
@@ -2100,6 +2206,7 @@ export default function LeituraSaidasScreen() {
               motivo: motivoErro,
               entregador: motoboyNome,
               motoboyId,
+              destinoTipo,
               status: "erro",
             },
           ]);
@@ -2117,6 +2224,8 @@ export default function LeituraSaidasScreen() {
     [
       codigosLidosSessaoMotoboy,
       leituras,
+      destinoEhBase,
+      destinoTipo,
       motoboyId,
       motoboyNome,
       podeLerSaida,
@@ -2148,15 +2257,15 @@ export default function LeituraSaidasScreen() {
       motivo_excepcional?: string;
     }) => {
       if (!motoboyId || !motoboyNome) {
-        pushFeedback("info", "Selecione um motoboy.");
-        throw new Error("Selecione um motoboy.");
+        pushFeedback("info", "Selecione um motoboy ou uma base que entrega.");
+        throw new Error("Selecione um motoboy ou uma base que entrega.");
       }
       setLoading(true);
       try {
         const res = await lancarAvulso({
           identificacao: payload.identificacao,
           quantidade: payload.quantidade,
-          motoboy_id: motoboyId,
+          ...payloadDestinoSaida(destinoTipo, motoboyId, motoboyNome),
           ...(payload.campos ? { campos: payload.campos } : {}),
           ...(payload.motivo_excepcional
             ? { motivo_excepcional: payload.motivo_excepcional }
@@ -2179,6 +2288,7 @@ export default function LeituraSaidasScreen() {
             servico: String(s.servico ?? "Avulso"),
             entregador: motoboyNome,
             motoboyId,
+            destinoTipo,
             status: "sucesso" as StatusLeituraSaida,
             id_saida: s.id_saida,
           };
@@ -2189,8 +2299,8 @@ export default function LeituraSaidasScreen() {
         pushFeedback("sucesso", res.mensagem || "Avulsos lançados com sucesso.");
         setAvulsoModalVisible(false);
         setModoManual(false);
-        if (fluxoSessaoAtivo) {
-          void recuperarSessaoDoServidor(motoboyId);
+        if (fluxoSessaoAtivo && motoboySessaoId) {
+          void recuperarSessaoDoServidor(motoboySessaoId);
         }
         if (!cameraAtiva) {
           abrirCameraExplicito();
@@ -2203,8 +2313,10 @@ export default function LeituraSaidasScreen() {
       }
     },
     [
+      destinoTipo,
       motoboyId,
       motoboyNome,
+      motoboySessaoId,
       pushFeedback,
       abrirCameraExplicito,
       cameraAtiva,
@@ -2216,8 +2328,8 @@ export default function LeituraSaidasScreen() {
   const handleSelecionarAvulso = useCallback(
     async (item: AvulsoPendenteItem) => {
       if (!motoboyId || !motoboyNome) {
-        pushFeedback("info", "Selecione um motoboy.");
-        throw new Error("Selecione um motoboy.");
+        pushFeedback("info", "Selecione um motoboy ou uma base que entrega.");
+        throw new Error("Selecione um motoboy ou uma base que entrega.");
       }
       const codigo = String(item.codigo || "").trim();
       if (!codigo) {
@@ -2233,7 +2345,7 @@ export default function LeituraSaidasScreen() {
         setLoading(false);
       }
     },
-    [motoboyId, motoboyNome, pushFeedback, processarLeitura]
+    [destinoTipo, motoboyId, motoboyNome, pushFeedback, processarLeitura]
   );
 
   const handleBarcodeScanned = useCallback(
@@ -2256,11 +2368,16 @@ export default function LeituraSaidasScreen() {
     const codigoRef = conflito.codigo;
     setConfirmandoTroca(true);
     try {
-      await updateSaidaAdmin(conflito.idSaida, {
-        status: "Saiu para entrega",
-        motoboy_id: conflito.motoboyId,
-        entregador: conflito.novoEntregador,
-      });
+      await updateSaidaAdmin(
+        conflito.idSaida,
+        conflito.destinoTipo === "base"
+          ? { repasse_base_id: conflito.motoboyId }
+          : {
+              status: "Saiu para entrega",
+              motoboy_id: conflito.motoboyId,
+              entregador: conflito.novoEntregador,
+            }
+      );
       const idTroca = Number(conflito.idSaida) || 0;
       setLeituras((prev) => [
         ...prev,
@@ -2269,6 +2386,7 @@ export default function LeituraSaidasScreen() {
           servico: conflito.servico ?? inferServicoSaida(conflito.codigo),
           entregador: conflito.novoEntregador,
           motoboyId: conflito.motoboyId,
+          destinoTipo: conflito.destinoTipo || "motoboy",
           status: "alterado",
           id_saida: idTroca > 0 ? idTroca : undefined,
         },
@@ -2332,8 +2450,11 @@ export default function LeituraSaidasScreen() {
     try {
       const res = await confirmarNovaSaidaMesmoEntregadorAdmin({
         id_saida: conflitoDiaAnterior.idSaida,
-        motoboy_id: conflitoDiaAnterior.motoboyId,
-        entregador: conflitoDiaAnterior.novoEntregador,
+        ...payloadDestinoSaida(
+          conflitoDiaAnterior.destinoTipo || "motoboy",
+          conflitoDiaAnterior.motoboyId,
+          conflitoDiaAnterior.novoEntregador
+        ),
         origem: "mobile",
       });
       const idNova = Number(res.id_saida ?? conflitoDiaAnterior.idSaida) || 0;
@@ -2345,6 +2466,7 @@ export default function LeituraSaidasScreen() {
           servico: servicoNova,
           entregador: conflitoDiaAnterior.novoEntregador,
           motoboyId: conflitoDiaAnterior.motoboyId,
+          destinoTipo: conflitoDiaAnterior.destinoTipo || "motoboy",
           status: "sucesso",
           id_saida: idNova > 0 ? idNova : undefined,
         },
@@ -2450,18 +2572,24 @@ export default function LeituraSaidasScreen() {
         <View style={styles.motoboyBlock}>
           {motoboySelecionadoOk ? (
             <View style={styles.motoboyBadge}>
-              <Text style={styles.motoboyBadgeText}>Motoboy selecionado</Text>
+              <Text style={styles.motoboyBadgeText}>
+                {destinoEhBase ? "Base selecionada" : "Motoboy selecionado"}
+              </Text>
             </View>
           ) : null}
           {!motoboySelecionadoOk ? (
-            <Text style={styles.motoboyLabel}>Motoboy</Text>
+            <Text style={styles.motoboyLabel}>Destino</Text>
           ) : null}
           {motoboySelecionadoOk ? (
             <Text style={styles.motoboyNome} numberOfLines={2}>
               {motoboyNome}
             </Text>
           ) : (
-            <Text style={styles.bloqueioText}>Selecione um motoboy para iniciar as leituras.</Text>
+            <Text style={styles.bloqueioText}>
+              {basesQueEntregam.length
+                ? "Selecione um motoboy ou uma base que entrega para iniciar as leituras."
+                : "Selecione um motoboy para iniciar as leituras."}
+            </Text>
           )}
           <TouchableOpacity
             style={[styles.motoboyCta, pendenciaConfirmacao && { opacity: 0.55 }]}
@@ -2469,17 +2597,17 @@ export default function LeituraSaidasScreen() {
               if (pendenciaConfirmacao) {
                 Alert.alert(
                   "Finalize a leitura",
-                  "Há leituras nesta sessão. Finalize a leitura antes de trocar de motoboy."
+                  "Há leituras nesta sessão. Finalize a leitura antes de trocar o destino."
                 );
                 return;
               }
               setModalSelecaoMotoboyVisible(true);
             }}
-            accessibilityLabel={motoboySelecionadoOk ? "Trocar motoboy" : "Selecionar motoboy"}
+            accessibilityLabel={motoboySelecionadoOk ? "Trocar destino" : "Selecionar destino"}
             accessibilityRole="button"
           >
             <Text style={styles.motoboyCtaText}>
-              {motoboySelecionadoOk ? "Trocar motoboy" : "Selecionar motoboy"}
+              {motoboySelecionadoOk ? "Trocar destino" : "Selecionar destino"}
             </Text>
             <Ionicons name="chevron-forward" size={20} color={colors.primary} />
           </TouchableOpacity>
@@ -2521,13 +2649,17 @@ export default function LeituraSaidasScreen() {
           <Text style={styles.sessaoTitulo}>Total do dia</Text>
           <Text style={styles.totalGigante}>
             {motoboySelecionadoOk
-              ? totaisDiaMotoboy.carregado
-                ? totaisDiaMotoboy.total
-                : confirmadoAtual?.totalDia ?? confirmadoAtual?.qtdConfirmada ?? 0
+              ? destinoEhBase
+                ? totalValidas
+                : totaisDiaMotoboy.carregado
+                  ? totaisDiaMotoboy.total
+                  : confirmadoAtual?.totalDia ?? confirmadoAtual?.qtdConfirmada ?? 0
               : 0}
           </Text>
           <Text style={styles.totalLegenda}>
-            Total do motoboy hoje + o que acabou de ser lido
+            {destinoEhBase
+              ? "Total desta base hoje + o que acabou de ser lido"
+              : "Total do motoboy hoje + o que acabou de ser lido"}
           </Text>
           {motoboySelecionadoOk &&
           totaisDiaMotoboy.carregado &&
@@ -2650,6 +2782,11 @@ export default function LeituraSaidasScreen() {
               })}
             </View>
           ) : null}
+          {destinoEhBase && motoboySelecionadoOk ? (
+            <Text style={styles.vazioText}>
+              Esta leitura vai para a base. A sessão em aberto vale só para motoboy.
+            </Text>
+          ) : null}
           {motoboySelecionadoOk && fluxoSessaoAtivo ? (
             <Text style={styles.vazioText}>
               {sessaoServidor.carregando
@@ -2702,7 +2839,7 @@ export default function LeituraSaidasScreen() {
                   ? temSessaoVisivel
                     ? "—"
                     : "Aguardando primeira leitura nesta sessão"
-                  : "Selecione um motoboy para iniciar"}
+                  : "Selecione um destino para iniciar"}
               </Text>
             )}
           </View>
@@ -2778,7 +2915,7 @@ export default function LeituraSaidasScreen() {
             active={cameraAtiva && modoLeitorFisico && !modoManual && !holdScannerCamera}
             disabled={loading || confirmandoLeitura || !!conflito || !!conflitoDiaAnterior}
             title="Leitor físico de saídas"
-            subtitle={`${motoboyNome || "Motoboy não selecionado"} · Lidos: ${totalValidas}`}
+            subtitle={`${motoboyNome || "Destino não selecionado"} · Lidos: ${totalValidas}`}
             onClose={fecharCamera}
             onScan={(codigo) => processarLeitura(codigo, "leitor")}
           >
@@ -3006,16 +3143,21 @@ export default function LeituraSaidasScreen() {
       >
         <Pressable style={styles.pickerOverlay} onPress={() => setModalSelecaoMotoboyVisible(false)}>
           <Pressable style={styles.pickerSheet} onPress={(e) => e.stopPropagation()}>
-            <Text style={styles.pickerTitle}>Escolher motoboy</Text>
+            <Text style={styles.pickerTitle}>
+              {basesQueEntregam.length ? "Escolher destino" : "Escolher motoboy"}
+            </Text>
             <ScrollView keyboardShouldPersistTaps="handled">
+              {basesQueEntregam.length ? (
+                <Text style={[styles.pickerItemSub, { marginBottom: 8, fontWeight: "700" }]}>Motoboys</Text>
+              ) : null}
               {motoboys.length === 0 ? (
                 <Text style={[styles.vazioText, { paddingVertical: 16 }]}>Nenhum motoboy disponível.</Text>
               ) : (
                 motoboys.map((m) => {
-                  const ativo = motoboyId === m.id_motoboy;
+                  const ativo = destinoTipo === "motoboy" && motoboyId === m.id_motoboy;
                   return (
                     <TouchableOpacity
-                      key={m.id_motoboy}
+                      key={`m:${m.id_motoboy}`}
                       style={[styles.pickerItem, ativo && styles.pickerItemActive]}
                       onPress={() => aplicarMotoboySelecionado(m)}
                       accessibilityState={{ selected: ativo }}
@@ -3026,6 +3168,27 @@ export default function LeituraSaidasScreen() {
                   );
                 })
               )}
+              {basesQueEntregam.length ? (
+                <>
+                  <Text style={[styles.pickerItemSub, { marginTop: 16, marginBottom: 8, fontWeight: "700" }]}>
+                    Bases que entregam
+                  </Text>
+                  {basesQueEntregam.map((b) => {
+                    const ativo = destinoTipo === "base" && motoboyId === b.id_base;
+                    return (
+                      <TouchableOpacity
+                        key={`b:${b.id_base}`}
+                        style={[styles.pickerItem, ativo && styles.pickerItemActive]}
+                        onPress={() => aplicarBaseSelecionada(b)}
+                        accessibilityState={{ selected: ativo }}
+                      >
+                        <Text style={styles.pickerItemText}>{b.base}</Text>
+                        {ativo ? <Text style={styles.pickerItemSub}>Selecionado</Text> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </>
+              ) : null}
             </ScrollView>
             <TouchableOpacity style={styles.pickerClose} onPress={() => setModalSelecaoMotoboyVisible(false)}>
               <Text style={styles.pickerCloseText}>Cancelar</Text>
@@ -3074,7 +3237,7 @@ export default function LeituraSaidasScreen() {
               <Text style={styles.modalRowValue}>{conflito?.usuarioRegistro ?? "—"}</Text>
             </View>
             <Text style={styles.modalHint}>
-              A saída já está em rota com outro entregador. Confirme para vincular ao motoboy selecionado.
+              A saída já está em rota com outro destino. Confirme para vincular ao destino selecionado.
             </Text>
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -3110,8 +3273,9 @@ export default function LeituraSaidasScreen() {
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Pedido já lido em data anterior</Text>
             <Text style={styles.modalMessage}>
-              Este pedido já foi lido em {formatDatePtBr(conflitoDiaAnterior?.dataAnterior ?? "")} para o motoboy{" "}
-              {conflitoDiaAnterior?.motoboyNome ?? "Motoboy"}.
+              Este pedido já foi lido em {formatDatePtBr(conflitoDiaAnterior?.dataAnterior ?? "")} para{" "}
+              {conflitoDiaAnterior?.destinoTipo === "base" ? "a base" : "o motoboy"}{" "}
+              {conflitoDiaAnterior?.motoboyNome ?? "o destino"}.
               {"\n\n"}
               Deseja confirmar que ele está saindo novamente para entrega hoje?
             </Text>

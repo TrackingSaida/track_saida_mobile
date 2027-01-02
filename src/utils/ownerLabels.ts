@@ -43,6 +43,13 @@ export function trabalhaComSellers(
   return modo === "sellers" || modo === "ambos";
 }
 
+export function trabalhaComBases(
+  user?: Pick<JwtClaims, "tipo_owner" | "clientes_modo"> | null
+): boolean {
+  const modo = getClientesModo(user);
+  return modo === "bases" || modo === "ambos";
+}
+
 /** Seller, Cliente ou Base conforme o modo de clientes. */
 export function ownerEntityLabel(
   user?: Pick<JwtClaims, "tipo_owner" | "clientes_modo"> | null
